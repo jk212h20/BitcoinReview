@@ -18,6 +18,28 @@ if (!fs.existsSync(dbDir)) {
 
 let db = null;
 let SQL = null;
+/* Signature (mtime + size) of the database file this process last loaded or
+   wrote. If another process replaces the file, the in-memory snapshot is stale
+   and writing it back would erase that process's changes. */
+let loadedFileSignature = null;
+
+function readFileSignature() {
+    try {
+        const stat = fs.statSync(dbPath);
+        return `${stat.mtimeMs}:${stat.size}`;
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+/* Reload the snapshot from disk when another process changed the file. */
+function refreshIfChangedOnDisk() {
+    if (!SQL || !db || loadedFileSignature === null) return;
+    if (readFileSignature() !== loadedFileSignature) {
+        reloadDatabaseFromDisk();
+    }
+}
 const raffleClaimLocks = new Map();
 
 // Initialize database
@@ -30,6 +52,7 @@ async function initializeDatabase() {
     if (fs.existsSync(dbPath)) {
         const fileBuffer = fs.readFileSync(dbPath);
         db = new SQL.Database(fileBuffer);
+        loadedFileSignature = readFileSignature();
     } else {
         db = new SQL.Database();
     }
@@ -239,6 +262,7 @@ function saveDatabase() {
         try {
             fs.writeFileSync(tempPath, buffer);
             fs.renameSync(tempPath, dbPath);
+            loadedFileSignature = readFileSignature();
         } finally {
             if (fs.existsSync(tempPath)) {
                 fs.unlinkSync(tempPath);
@@ -249,6 +273,7 @@ function saveDatabase() {
 
 // Helper to run query and get results
 function query(sql, params = []) {
+    refreshIfChangedOnDisk();
     const stmt = db.prepare(sql);
     stmt.bind(params);
     const results = [];
@@ -267,6 +292,7 @@ function queryOne(sql, params = []) {
 
 // Helper to run insert/update and return lastInsertRowid
 function run(sql, params = []) {
+    refreshIfChangedOnDisk();
     db.run(sql, params);
     // IMPORTANT: get last_insert_rowid BEFORE saveDatabase() — db.export() resets it
     const result = db.exec("SELECT last_insert_rowid() as id");
@@ -544,6 +570,7 @@ function createRaffle(blockHeight, blockHash, totalTickets, winningIndex, winnin
     }
 
     let transactionOpen = false;
+    refreshIfChangedOnDisk();
     const databaseBeforeTransaction = db.export();
 
     try {
@@ -661,10 +688,10 @@ function getMostRecentlyReviewedMerchant() {
 }
 
 function deleteRaffle(raffleId, refundSats = 0) {
-    const raffle = queryOne(`SELECT block_height, payment_status FROM raffles WHERE id = ?`, [raffleId]);
+    const raffle = queryOne(`SELECT block_height, payment_status, claim_status FROM raffles WHERE id = ?`, [raffleId]);
     if (!raffle) return false;
-    if (raffle.payment_status === 'paid') {
-        const error = new Error('A paid raffle cannot be deleted or refunded');
+    if (raffle.payment_status === 'paid' || raffle.claim_status === 'processing' || raffle.claim_status === 'claimed') {
+        const error = new Error('A paid or in-flight raffle cannot be deleted or refunded');
         error.code = 'PAID_RAFFLE';
         throw error;
     }
@@ -816,6 +843,7 @@ function reloadDatabaseFromDisk() {
     const nextDb = new SQL.Database(fs.readFileSync(dbPath));
     if (db) db.close();
     db = nextDb;
+    loadedFileSignature = readFileSignature();
 }
 
 function changeRaffleClaimState(raffleId, expectedStatus, nextStatus, paymentHash = null, paymentError = null) {
@@ -830,10 +858,9 @@ function changeRaffleClaimState(raffleId, expectedStatus, nextStatus, paymentHas
     let keepLockForReconciliation = false;
     try {
         /* A second process may have changed the snapshot since this process
-           loaded it. Read the latest state while holding the claim lock. */
-        if (expectedStatus === 'pending' && nextStatus === 'processing') {
-            reloadDatabaseFromDisk();
-        }
+           loaded it. Read the latest state from disk while holding the claim
+           lock, for every claim transition, not only the first reservation. */
+        reloadDatabaseFromDisk();
         databaseBeforeTransaction = db.export();
 
         db.run('BEGIN IMMEDIATE TRANSACTION');
@@ -852,7 +879,7 @@ function changeRaffleClaimState(raffleId, expectedStatus, nextStatus, paymentHas
                  SET claim_status = 'claimed', claimed_at = datetime('now'), claim_payment_hash = ?,
                      payment_status = 'paid', paid_at = datetime('now'), payment_error = NULL
                  WHERE id = ?`,
-                [paymentHash || '', raffleId]
+                [paymentHash, raffleId]
             );
         } else if (nextStatus === 'pending') {
             db.run(
@@ -896,11 +923,18 @@ function releaseRaffleClaim(raffleId, paymentError) {
 }
 
 function markRaffleClaimed(raffleId, paymentHash) {
+    if (!paymentHash || typeof paymentHash !== 'string') {
+        const error = new Error('A payment hash is required to mark a claim as paid');
+        error.code = 'PAYMENT_HASH_REQUIRED';
+        throw error;
+    }
     return changeRaffleClaimState(raffleId, 'processing', 'claimed', paymentHash);
 }
 
 function markRaffleClaimExpired(raffleId) {
-    run(`UPDATE raffles SET claim_status = 'expired' WHERE id = ?`, [raffleId]);
+    /* Only a pending claim may expire. A claim in processing or claimed must
+       never be rewritten by an expiry check. */
+    return changeRaffleClaimState(raffleId, 'pending', 'expired');
 }
 
 function getExpiredUnclaimedRaffles() {

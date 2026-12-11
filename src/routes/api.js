@@ -636,7 +636,7 @@ router.get('/lnurl/withdraw/:token', (req, res) => {
         }
         
         // Check expiry
-        if (raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
+        if (raffle.claim_status === 'pending' && raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
             db.markRaffleClaimExpired(raffle.id);
             return res.status(400).json({ status: 'ERROR', reason: 'Claim link has expired' });
         }
@@ -695,7 +695,7 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
         }
         
         // Check expiry
-        if (raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
+        if (raffle.claim_status === 'pending' && raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
             db.markRaffleClaimExpired(raffle.id);
             return res.json({ status: 'ERROR', reason: 'Claim has expired' });
         }
@@ -706,8 +706,12 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
         try {
             const decoded = await lightning.decodePayReq(pr);
             const invoiceSats = parseInt(decoded.num_satoshis || decoded.numSatoshis || '0');
+            /* LND truncates the millisatoshi remainder in num_satoshis, so an
+               invoice of 100.9 sats would pass. Compare num_msat when present. */
+            const rawMsat = decoded.num_msat !== undefined ? decoded.num_msat : decoded.numMsat;
+            const msatMismatch = rawMsat !== undefined && rawMsat !== null && String(rawMsat) !== String(prizeSats * 1000);
             
-            if (invoiceSats !== prizeSats) {
+            if (invoiceSats !== prizeSats || msatMismatch) {
                 return res.json({ status: 'ERROR', reason: `Invoice amount (${invoiceSats} sats) must exactly match prize (${prizeSats} sats)` });
             }
         } catch (decodeErr) {

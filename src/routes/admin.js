@@ -596,6 +596,10 @@ router.post('/raffle/:id/mark-paid', (req, res) => {
     try {
         const { id } = req.params;
         
+        const target = db.getAllRaffles().find(r => r.id === parseInt(id));
+        if (target && target.claim_status === 'processing') {
+            return res.status(409).json({ error: 'Claim is processing; reconcile the Lightning payment before marking it paid' });
+        }
         db.markRafflePaid(parseInt(id));
         
         res.json({
@@ -639,6 +643,12 @@ router.post('/raffle/:id/pay', async (req, res) => {
         
         if (raffle.paid_at) {
             return res.status(400).json({ error: 'Raffle already paid' });
+        }
+
+        /* The winner's LNURL claim is the payout path for this prize. Never
+           pay it a second time from the admin panel. */
+        if (raffle.claim_status === 'processing' || raffle.claim_status === 'claimed') {
+            return res.status(409).json({ error: `Claim is ${raffle.claim_status}; payment must be reconciled before any admin payout` });
         }
         
         if (!raffle.lnurl_address) {
