@@ -92,7 +92,7 @@ Railway runs the app with the command in `railway.json` and checks `/api/health`
 1. Connect the GitHub repository to the Railway service.
 2. Configure production variables in Railway.
 3. Attach a persistent Railway Volume and set `DATABASE_PATH` to a file on that volume, for example `/data/reviews.db`.
-4. Keep the service at exactly one Railway replica. The application uses an in-memory `sql.js` snapshot; the LNURL claim lock protects concurrent processes only when they share the same volume, while multiple replicas with independent snapshots are not a supported deployment.
+4. Keep the service at exactly one Railway replica. The application uses an in-memory `sql.js` snapshot; the LNURL claim lock protects concurrent processes only when they share the same volume, while multiple replicas with independent snapshots are not a supported deployment. `railway.json` sets `overlapSeconds` to 0 so an old and a new deployment never run against the same database at once; do not raise it. Whole-file snapshots written by two live processes can still overwrite each other, which is why exactly one process must run.
 5. Push a commit to the branch Railway deploys, currently `main`.
 6. Confirm that the build succeeds and `/api/health` returns successfully before treating the release as live.
 

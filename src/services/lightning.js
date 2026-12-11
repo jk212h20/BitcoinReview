@@ -337,26 +337,34 @@ async function requestInvoice(callback, amountSats, comment = '') {
  * leak any side-effects on a refused payment.
  */
 async function payLightningAddress(address, amountSats, comment = '') {
-    assertWithinBudget(amountSats, 'payLightningAddress→' + address);
-    console.log(`💸 Paying ${amountSats} sats to ${address}...`);
+    /* Everything before payInvoice never touches the payment endpoint, so a
+       failure here is a definite "not sent" and the caller may retry safely. */
+    let invoiceData;
+    try {
+        assertWithinBudget(amountSats, 'payLightningAddress→' + address);
+        console.log(`💸 Paying ${amountSats} sats to ${address}...`);
 
-    // Step 1: Resolve Lightning Address
-    const lnurlData = await resolveLightningAddress(address);
+        // Step 1: Resolve Lightning Address
+        const lnurlData = await resolveLightningAddress(address);
 
-    // Validate amount is within bounds
-    const minSats = Math.ceil(lnurlData.minSendable / 1000);
-    const maxSats = Math.floor(lnurlData.maxSendable / 1000);
+        // Validate amount is within bounds
+        const minSats = Math.ceil(lnurlData.minSendable / 1000);
+        const maxSats = Math.floor(lnurlData.maxSendable / 1000);
 
-    if (amountSats < minSats) {
-        throw new Error(`Amount ${amountSats} sats is below minimum ${minSats} sats`);
+        if (amountSats < minSats) {
+            throw new Error(`Amount ${amountSats} sats is below minimum ${minSats} sats`);
+        }
+        if (amountSats > maxSats) {
+            throw new Error(`Amount ${amountSats} sats exceeds maximum ${maxSats} sats`);
+        }
+
+        // Step 2: Request invoice
+        invoiceData = await requestInvoice(lnurlData.callback, amountSats, comment);
+        console.log(`📄 Got invoice: ${invoiceData.pr.substring(0, 40)}...`);
+    } catch (error) {
+        if (!error.paymentOutcome) error.paymentOutcome = 'not_sent';
+        throw error;
     }
-    if (amountSats > maxSats) {
-        throw new Error(`Amount ${amountSats} sats exceeds maximum ${maxSats} sats`);
-    }
-
-    // Step 2: Request invoice
-    const invoiceData = await requestInvoice(lnurlData.callback, amountSats, comment);
-    console.log(`📄 Got invoice: ${invoiceData.pr.substring(0, 40)}...`);
 
     // Step 3: Pay the invoice
     const paymentResult = await payInvoice(invoiceData.pr);
