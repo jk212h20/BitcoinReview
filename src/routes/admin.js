@@ -596,6 +596,15 @@ router.post('/raffle/:id/mark-paid', (req, res) => {
     try {
         const { id } = req.params;
         
+        const target = db.getAllRaffles().find(r => r.id === parseInt(id));
+        if (target && target.claim_status === 'processing') {
+            return res.status(409).json({ error: 'Claim is processing; reconcile the Lightning payment before marking it paid' });
+        }
+        /* A payout made outside the app must also close the winner's LNURL
+           link, otherwise the same prize can be claimed again. */
+        if (target && target.claim_status === 'pending') {
+            db.markRaffleClaimExpired(target.id);
+        }
         db.markRafflePaid(parseInt(id));
         
         res.json({
@@ -625,6 +634,10 @@ router.get('/raffles', (req, res) => {
  * Pay the raffle winner via Lightning
  */
 router.post('/raffle/:id/pay', async (req, res) => {
+    /* True while this request holds the claim reservation (claim_status =
+       'processing'). The winner's LNURL link and this admin payout share that
+       one state, so only one of them can pay a prize. */
+    let claimReserved = false;
     try {
         const { id } = req.params;
         const { amountSats } = req.body;
@@ -639,6 +652,12 @@ router.post('/raffle/:id/pay', async (req, res) => {
         
         if (raffle.paid_at) {
             return res.status(400).json({ error: 'Raffle already paid' });
+        }
+
+        /* The winner's LNURL claim is the payout path for this prize. Never
+           pay it a second time from the admin panel. */
+        if (raffle.claim_status === 'processing' || raffle.claim_status === 'claimed') {
+            return res.status(409).json({ error: `Claim is ${raffle.claim_status}; payment must be reconciled before any admin payout` });
         }
         
         if (!raffle.lnurl_address) {
@@ -703,6 +722,12 @@ router.post('/raffle/:id/pay', async (req, res) => {
         console.log(`💰 Pay prize: ${prizeSats} sats (source: ${prizeSource}) for raffle #${id}`);
         
         // Pay via Lightning
+        const reservation = db.reserveRaffleClaim(raffle.id);
+        if (!reservation.reserved) {
+            return res.status(409).json({ error: `Claim is ${reservation.status}; it cannot be paid from the admin panel right now` });
+        }
+        claimReserved = true;
+
         console.log(`⚡ Paying ${prizeSats} sats to ${raffle.lnurl_address} for raffle #${id}...`);
         const paymentResult = await lightning.payLightningAddress(
             raffle.lnurl_address,
@@ -710,8 +735,24 @@ router.post('/raffle/:id/pay', async (req, res) => {
             `Reviews Raffle winner! Block #${raffle.block_height}`
         );
         
-        db.markRafflePaid(parseInt(id), paymentResult.paymentHash);
         console.log(`✅ Payment successful: ${paymentResult.paymentHash}`);
+        try {
+            const finalization = db.markRaffleClaimed(raffle.id, paymentResult.paymentHash);
+            claimReserved = false;
+            if (!finalization.changed) {
+                console.error(`Admin payout for raffle #${id} succeeded but the claim state was unexpected; reconcile manually`);
+            }
+            db.markRafflePaid(parseInt(id), paymentResult.paymentHash);
+        } catch (finalizeError) {
+            /* The money was sent. Keep the claim in processing so nothing can
+               pay it again, and tell the admin to reconcile. */
+            console.error('Admin payout succeeded but finalization failed:', finalizeError.message);
+            claimReserved = false;
+            return res.status(500).json({
+                error: 'Payment was sent but could not be recorded. Do NOT pay again; reconcile this raffle manually.',
+                paymentHash: paymentResult.paymentHash
+            });
+        }
         
         res.json({
             success: true,
@@ -724,6 +765,15 @@ router.post('/raffle/:id/pay', async (req, res) => {
         
     } catch (error) {
         console.error('Payment error:', error);
+        if (claimReserved) {
+            if (error.paymentOutcome === 'not_sent') {
+                // Definitely not sent: reopen the claim and record the failure.
+                try { db.releaseRaffleClaim(parseInt(req.params.id), error.message); } catch (e) { console.error('Claim release failed:', e.message); }
+                return res.status(500).json({ error: 'Payment failed: ' + error.message });
+            }
+            // Outcome unknown: leave the claim in processing for manual reconciliation.
+            return res.status(500).json({ error: 'Payment outcome is unknown. Do NOT pay again; check the LND node and reconcile this raffle manually. (' + error.message + ')' });
+        }
         // Record the failure
         try { db.markRafflePaymentFailed(parseInt(req.params.id), error.message); } catch(e) {}
         res.status(500).json({ error: 'Payment failed: ' + error.message });

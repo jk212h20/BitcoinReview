@@ -18,6 +18,46 @@ if (!fs.existsSync(dbDir)) {
 
 let db = null;
 let SQL = null;
+/* Signature (mtime + size) of the database file this process last loaded or
+   wrote. If another process replaces the file, the in-memory snapshot is stale
+   and writing it back would erase that process's changes. */
+let loadedFileSignature = null;
+
+function readFileSignature() {
+    try {
+        const stat = fs.statSync(dbPath);
+        return `${stat.mtimeMs}:${stat.size}`;
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+/* True between BEGIN and COMMIT/ROLLBACK. Replacing the in-memory database in
+   the middle of a transaction would silently discard it, so refreshes wait. */
+let transactionActive = false;
+
+function beginTransaction() {
+    db.run('BEGIN IMMEDIATE TRANSACTION');
+    transactionActive = true;
+}
+
+function endTransaction(statement) {
+    try {
+        db.run(statement);
+    } finally {
+        transactionActive = false;
+    }
+}
+
+/* Reload the snapshot from disk when another process changed the file. */
+function refreshIfChangedOnDisk() {
+    if (!SQL || !db || loadedFileSignature === null || transactionActive) return;
+    if (readFileSignature() !== loadedFileSignature) {
+        reloadDatabaseFromDisk();
+    }
+}
+const raffleClaimLocks = new Map();
 
 // Initialize database
 async function initializeDatabase() {
@@ -29,6 +69,7 @@ async function initializeDatabase() {
     if (fs.existsSync(dbPath)) {
         const fileBuffer = fs.readFileSync(dbPath);
         db = new SQL.Database(fileBuffer);
+        loadedFileSignature = readFileSignature();
     } else {
         db = new SQL.Database();
     }
@@ -238,6 +279,7 @@ function saveDatabase() {
         try {
             fs.writeFileSync(tempPath, buffer);
             fs.renameSync(tempPath, dbPath);
+            loadedFileSignature = readFileSignature();
         } finally {
             if (fs.existsSync(tempPath)) {
                 fs.unlinkSync(tempPath);
@@ -248,6 +290,7 @@ function saveDatabase() {
 
 // Helper to run query and get results
 function query(sql, params = []) {
+    refreshIfChangedOnDisk();
     const stmt = db.prepare(sql);
     stmt.bind(params);
     const results = [];
@@ -266,6 +309,7 @@ function queryOne(sql, params = []) {
 
 // Helper to run insert/update and return lastInsertRowid
 function run(sql, params = []) {
+    refreshIfChangedOnDisk();
     db.run(sql, params);
     // IMPORTANT: get last_insert_rowid BEFORE saveDatabase() — db.export() resets it
     const result = db.exec("SELECT last_insert_rowid() as id");
@@ -543,17 +587,18 @@ function createRaffle(blockHeight, blockHash, totalTickets, winningIndex, winnin
     }
 
     let transactionOpen = false;
+    refreshIfChangedOnDisk();
     const databaseBeforeTransaction = db.export();
 
     try {
-        db.run('BEGIN IMMEDIATE TRANSACTION');
+        beginTransaction();
         transactionOpen = true;
         db.run(`INSERT OR IGNORE INTO raffle_locks (block_height) VALUES (?)`, [blockHeight]);
 
         const lockResult = db.exec('SELECT changes() AS changes');
         const lockCreated = lockResult[0].values[0][0] === 1;
         if (!lockCreated) {
-            db.run('ROLLBACK');
+            endTransaction('ROLLBACK');
             transactionOpen = false;
             const error = new Error(`Raffle already exists for block #${blockHeight}`);
             error.code = 'DUPLICATE_RAFFLE';
@@ -587,7 +632,7 @@ function createRaffle(blockHeight, blockHash, totalTickets, winningIndex, winnin
         );
         const idResult = db.exec('SELECT last_insert_rowid() AS id');
         const id = idResult[0].values[0][0];
-        db.run('COMMIT');
+        endTransaction('COMMIT');
         transactionOpen = false;
         try {
             saveDatabase();
@@ -598,7 +643,7 @@ function createRaffle(blockHeight, blockHash, totalTickets, winningIndex, winnin
         return { id };
     } catch (error) {
         if (transactionOpen) {
-            db.run('ROLLBACK');
+            endTransaction('ROLLBACK');
         }
         throw error;
     }
@@ -660,10 +705,10 @@ function getMostRecentlyReviewedMerchant() {
 }
 
 function deleteRaffle(raffleId, refundSats = 0) {
-    const raffle = queryOne(`SELECT block_height, payment_status FROM raffles WHERE id = ?`, [raffleId]);
+    const raffle = queryOne(`SELECT block_height, payment_status, claim_status FROM raffles WHERE id = ?`, [raffleId]);
     if (!raffle) return false;
-    if (raffle.payment_status === 'paid') {
-        const error = new Error('A paid raffle cannot be deleted or refunded');
+    if (raffle.payment_status === 'paid' || raffle.claim_status === 'processing' || raffle.claim_status === 'claimed') {
+        const error = new Error('A paid or in-flight raffle cannot be deleted or refunded');
         error.code = 'PAID_RAFFLE';
         throw error;
     }
@@ -671,7 +716,7 @@ function deleteRaffle(raffleId, refundSats = 0) {
     let transactionOpen = false;
     const databaseBeforeTransaction = db.export();
     try {
-        db.run('BEGIN IMMEDIATE TRANSACTION');
+        beginTransaction();
         transactionOpen = true;
         db.run(`DELETE FROM raffles WHERE id = ?`, [raffleId]);
         const refund = Math.max(0, parseInt(refundSats, 10) || 0);
@@ -687,7 +732,7 @@ function deleteRaffle(raffleId, refundSats = 0) {
         if (remainingRaffles === 0) {
             db.run(`DELETE FROM raffle_locks WHERE block_height = ?`, [raffle.block_height]);
         }
-        db.run('COMMIT');
+        endTransaction('COMMIT');
         transactionOpen = false;
         try {
             saveDatabase();
@@ -698,7 +743,7 @@ function deleteRaffle(raffleId, refundSats = 0) {
         return true;
     } catch (error) {
         if (transactionOpen) {
-            db.run('ROLLBACK');
+            endTransaction('ROLLBACK');
         }
         throw error;
     }
@@ -773,12 +818,140 @@ function findRaffleByClaimToken(token) {
     `, [token]);
 }
 
+function getRaffleClaimLockPath(raffleId) {
+    return `${dbPath}.claim-${raffleId}.lock`;
+}
+
+function acquireRaffleClaimLock(raffleId) {
+    const existingLock = raffleClaimLocks.get(raffleId);
+    if (existingLock) return existingLock;
+
+    const lockPath = getRaffleClaimLockPath(raffleId);
+    try {
+        const fd = fs.openSync(lockPath, 'wx');
+        fs.writeSync(fd, `${process.pid}\n`);
+        const lock = { fd, lockPath };
+        raffleClaimLocks.set(raffleId, lock);
+        return lock;
+    } catch (error) {
+        if (error.code === 'EEXIST') return null;
+        throw error;
+    }
+}
+
+function releaseRaffleClaimLock(raffleId) {
+    const lock = raffleClaimLocks.get(raffleId);
+    if (!lock) return;
+
+    raffleClaimLocks.delete(raffleId);
+    try {
+        fs.closeSync(lock.fd);
+    } finally {
+        try {
+            fs.unlinkSync(lock.lockPath);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+    }
+}
+
+function reloadDatabaseFromDisk() {
+    if (!SQL || !fs.existsSync(dbPath)) return;
+    const nextDb = new SQL.Database(fs.readFileSync(dbPath));
+    if (db) db.close();
+    db = nextDb;
+    loadedFileSignature = readFileSignature();
+}
+
+function changeRaffleClaimState(raffleId, expectedStatus, nextStatus, paymentHash = null, paymentError = null) {
+    const lockWasAlreadyHeld = raffleClaimLocks.has(raffleId);
+    const lock = acquireRaffleClaimLock(raffleId);
+    if (!lock) {
+        return { changed: false, status: 'processing' };
+    }
+
+    let databaseBeforeTransaction = null;
+    let transactionOpen = false;
+    let keepLockForReconciliation = false;
+    try {
+        /* A second process may have changed the snapshot since this process
+           loaded it. Read the latest state from disk while holding the claim
+           lock, for every claim transition, not only the first reservation. */
+        reloadDatabaseFromDisk();
+        databaseBeforeTransaction = db.export();
+
+        beginTransaction();
+        transactionOpen = true;
+        const raffle = queryOne(`SELECT claim_status FROM raffles WHERE id = ?`, [raffleId]);
+        if (!raffle || raffle.claim_status !== expectedStatus) {
+            endTransaction('ROLLBACK');
+            transactionOpen = false;
+            if (!lockWasAlreadyHeld) releaseRaffleClaimLock(raffleId);
+            return { changed: false, status: raffle ? raffle.claim_status : null };
+        }
+
+        if (nextStatus === 'claimed') {
+            db.run(
+                `UPDATE raffles
+                 SET claim_status = 'claimed', claimed_at = datetime('now'), claim_payment_hash = ?,
+                     payment_status = 'paid', paid_at = datetime('now'), payment_error = NULL
+                 WHERE id = ?`,
+                [paymentHash, raffleId]
+            );
+        } else if (nextStatus === 'pending') {
+            db.run(
+                `UPDATE raffles SET claim_status = 'pending', payment_status = 'failed', payment_error = ? WHERE id = ?`,
+                [paymentError || 'Payment failed', raffleId]
+            );
+        } else {
+            db.run(`UPDATE raffles SET claim_status = ? WHERE id = ?`, [nextStatus, raffleId]);
+        }
+
+        endTransaction('COMMIT');
+        transactionOpen = false;
+        try {
+            saveDatabase();
+        } catch (error) {
+            db = new SQL.Database(databaseBeforeTransaction);
+            /* The on-disk state is still processing after a finalization
+               failure. Keep the lock so no retry can pay it again. */
+            keepLockForReconciliation = nextStatus !== 'processing';
+            throw error;
+        }
+        releaseRaffleClaimLock(raffleId);
+        return { changed: true, status: nextStatus };
+    } catch (error) {
+        try {
+            if (transactionOpen) endTransaction('ROLLBACK');
+        } finally {
+            if (!keepLockForReconciliation) releaseRaffleClaimLock(raffleId);
+        }
+        throw error;
+    }
+}
+
+function reserveRaffleClaim(raffleId) {
+    const result = changeRaffleClaimState(raffleId, 'pending', 'processing');
+    return { reserved: result.changed, status: result.status };
+}
+
+function releaseRaffleClaim(raffleId, paymentError) {
+    return changeRaffleClaimState(raffleId, 'processing', 'pending', null, paymentError);
+}
+
 function markRaffleClaimed(raffleId, paymentHash) {
-    run(`UPDATE raffles SET claim_status = 'claimed', claimed_at = datetime('now'), claim_payment_hash = ?, payment_status = 'paid', paid_at = datetime('now') WHERE id = ?`, [paymentHash, raffleId]);
+    if (!paymentHash || typeof paymentHash !== 'string') {
+        const error = new Error('A payment hash is required to mark a claim as paid');
+        error.code = 'PAYMENT_HASH_REQUIRED';
+        throw error;
+    }
+    return changeRaffleClaimState(raffleId, 'processing', 'claimed', paymentHash);
 }
 
 function markRaffleClaimExpired(raffleId) {
-    run(`UPDATE raffles SET claim_status = 'expired' WHERE id = ?`, [raffleId]);
+    /* Only a pending claim may expire. A claim in processing or claimed must
+       never be rewritten by an expiry check. */
+    return changeRaffleClaimState(raffleId, 'pending', 'expired');
 }
 
 function getExpiredUnclaimedRaffles() {
@@ -892,6 +1065,8 @@ module.exports = {
     
     // Claim functions (LNURL-withdraw)
     findRaffleByClaimToken,
+    reserveRaffleClaim,
+    releaseRaffleClaim,
     markRaffleClaimed,
     markRaffleClaimExpired,
     getExpiredUnclaimedRaffles,
