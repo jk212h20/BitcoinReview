@@ -35,7 +35,7 @@
         <!-- Raffle Countdown -->
         <div class="bg-white/20 backdrop-blur rounded-lg p-4 md:p-5 max-w-md mx-auto mb-8">
             <h2 class="text-sm font-semibold mb-1 opacity-90 uppercase tracking-wider">Next Raffle</h2>
-            ${typeof raffleInfo !== 'undefined' && raffleInfo ? '<div class="text-2xl md:text-3xl font-bold mb-1">Block #' + raffleInfo.nextRaffleBlock.toLocaleString() + '</div><div class="text-base md:text-lg">' + raffleInfo.blocksUntilNext.toLocaleString() + ' blocks away</div><div class="text-xs md:text-sm opacity-75">' + raffleInfo.timeEstimate + '</div>' : '<div class="text-lg">Loading...</div>'}
+            ${typeof raffleInfo !== 'undefined' && raffleInfo ? '<div class="text-2xl md:text-3xl font-bold mb-1">Block #' + raffleInfo.nextRaffleBlock.toLocaleString() + '</div><div class="text-base md:text-lg">' + raffleInfo.blocksUntilNext.toLocaleString() + ' blocks away</div><div class="text-xs md:text-sm opacity-75">' + raffleInfo.timeEstimate + '</div>' + (typeof drawEstimateIso !== 'undefined' && drawEstimateIso ? '<div class="mt-3 pt-3 border-t border-white/25"><div class="text-xs uppercase tracking-wider opacity-80">Estimated draw</div><div id="draw-date" class="rr-tagline text-lg" data-iso="' + drawEstimateIso + '"></div><div id="draw-countdown" class="rr-display text-3xl md:text-4xl text-gold mt-1" data-iso="' + drawEstimateIso + '" aria-live="off"></div><div class="text-xs opacity-70 mt-1">Estimate from the average block time (10 min). The real draw happens when block ' + raffleInfo.nextRaffleBlock.toLocaleString() + ' is mined.</div></div>' : '') : '<div class="text-lg">Loading...</div>'}
         </div>
 
         <div class="flex flex-col sm:flex-row gap-4 justify-center">
@@ -160,6 +160,36 @@ ${typeof latestRaffle !== 'undefined' && latestRaffle ? `
 </section>
 ` : ''}
 
+<!-- Pool sponsors -->
+${typeof sponsors !== 'undefined' && sponsors && sponsors.length ? `
+<section class="relative overflow-hidden py-14 bg-cream" id="sponsors">
+    <img src="/images/rr-palm.webp" alt="" width="720" height="515" loading="lazy" class="rr-deco hidden md:block -left-16 -bottom-6 w-56 opacity-90" style="transform:rotate(8deg)">
+    <img src="/images/rr-hibiscus.webp" alt="" width="360" height="348" loading="lazy" class="rr-deco hidden md:block -right-8 -top-4 w-36">
+    <div class="relative z-10 max-w-5xl mx-auto px-4 text-center">
+        <h2 class="rr-display text-4xl mb-3">Sponsors of the Pool <img src="/images/rr-star.webp" alt="" width="40" height="39" class="inline-block w-8 h-8 -mt-2 ml-1 align-middle"></h2>
+        <p class="text-gray-700 max-w-2xl mx-auto mb-8">
+            The bigger the pool, the bigger the prize. These organizations put sats into it.
+        </p>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mb-8">
+            ${sponsors.map(function(s) {
+                var inner = (s.logo ? '<img src="' + s.logo + '" alt="" loading="lazy" class="h-16 w-auto shrink-0 rounded-lg">' : '') +
+                    '<div class="text-left"><div class="rr-display text-2xl text-navy">' + s.name + (s.url ? ' <span class="text-burnt text-lg">&#8599;</span>' : '') + '</div>' +
+                    (s.note ? '<div class="text-sm text-gray-700 mt-1">' + s.note + '</div>' : '') + '</div>';
+                var cls = 'flex items-center gap-4 bg-paper border-2 border-navy/10 rounded-xl p-5 min-h-[104px] shadow-sm hover:shadow-md hover:border-burnt transition';
+                return s.url
+                    ? '<a href="' + s.url + '" target="_blank" rel="noopener" class="' + cls + '">' + inner + '</a>'
+                    : '<div class="' + cls + '">' + inner + '</div>';
+            }).join('')}
+        </div>
+        <p class="rr-tagline text-lg mb-4">Run a business or an organization? Put your name on the pool.</p>
+        <div class="flex flex-col sm:flex-row gap-3 justify-center">
+            <a href="#donate" class="rr-display text-lg tracking-wider bg-burnt text-cream px-8 py-3 rounded-lg hover:brightness-110 transition shadow-lg">Add sats to the pool</a>
+            ${typeof contact !== 'undefined' && contact && contact.email ? '<a href="mailto:' + contact.email + '?subject=Sponsor%20the%20Reviews%20Raffle%20pool" class="rr-display text-lg tracking-wider border-2 border-navy px-8 py-3 rounded-lg hover:bg-navy/5 transition">Tell us your name</a>' : ''}
+        </div>
+    </div>
+</section>
+` : ''}
+
 <!-- Donation / Deposit Section -->
 <section class="py-16 bg-paper" id="donate">
     <div class="max-w-5xl mx-auto px-4">
@@ -199,6 +229,24 @@ ${typeof latestRaffle !== 'undefined' && latestRaffle ? `
 
 <script src="/vendor/qrcode.min.js" defer></script>
 <script>
+(function() {
+    var cd = document.getElementById('draw-countdown');
+    var dd = document.getElementById('draw-date');
+    if (!cd) return;
+    var target = new Date(cd.getAttribute('data-iso')).getTime();
+    if (isNaN(target)) return;
+    if (dd) dd.textContent = '\u2248 ' + new Date(target).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    function tick() {
+        var ms = target - Date.now();
+        if (ms <= 0) { cd.textContent = 'Any block now'; return; }
+        var m = Math.floor(ms / 60000);
+        var d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+        cd.textContent = (d > 0 ? d + 'd ' : '') + h + 'h ' + mm + 'm';
+    }
+    tick();
+    setInterval(tick, 30000);
+})();
+
 function copyToClipboard(elementId, btn) {
     var text;
     var el = document.getElementById(elementId);

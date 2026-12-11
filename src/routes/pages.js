@@ -12,6 +12,7 @@ const raffleService = require('../services/raffle');
 const btcmap = require('../services/btcmap');
 const lightning = require('../services/lightning');
 const auth = require('../services/auth');
+const sponsors = require('../../sponsors.config');
 
 /**
  * Encode a URL as an LNURL (bech32-encoded, uppercase)
@@ -48,6 +49,8 @@ router.get('/', async (req, res) => {
             latestRaffle,
             totalRaffles: allRaffles.length,
             recentlyReviewedMerchant,
+            sponsors,
+            drawEstimateIso: raffleInfo ? new Date(Date.now() + raffleInfo.blocksUntilNext * 10 * 60 * 1000).toISOString() : null,
             onchainAddress: depositInfo.onchainAddress,
             lightningInvoice: depositInfo.lightningInvoice,
             totalDonationsSats: totalDonations,
@@ -64,6 +67,8 @@ router.get('/', async (req, res) => {
             latestRaffle: null,
             totalRaffles: 0,
             recentlyReviewedMerchant: null,
+            sponsors,
+            drawEstimateIso: null,
             onchainAddress: null,
             lightningInvoice: null,
             totalDonationsSats: 0,
