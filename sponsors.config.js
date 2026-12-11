@@ -1,6 +1,6 @@
 /**
- * Sponsors of the prize pool, shown on the home page.
- * Edit this list to add or remove a sponsor; no other code needs to change.
+ * Pool Partners, shown on the home page.
+ * Edit this list to add or remove a partner; no other code needs to change.
  * `logo` is optional (a path under /public). `logoBg` is optional: a CSS colour
  * for the chip behind a white logo. `url` is optional.
  */
@@ -9,7 +9,7 @@ module.exports = [
         name: 'Bitcoin Roatán',
         note: 'Community and map of Bitcoin places on the island',
         url: 'https://bitcoinroatan.info',
-        logo: '/images/bitcoin-roatan-logo.png'
+        logo: '/images/sponsor-bitcoin-roatan.webp'
     },
     {
         name: 'Bitcoin District',
