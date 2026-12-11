@@ -456,19 +456,55 @@ async function checkRaffleEvents() {
         await telegram.notifyRaffleWarning(nextRaffleBlock, approvedTickets, db);
     }
 
-    // ── 2. Latest mined raffle block — optional auto-commit ─────────────────
+    // ── 2. Latest mined raffle block: draw it (auto mode) or alert the admin ──
     // At the exact difficulty-adjustment block, getNextRaffleBlock() advances to the
-    // following cycle, so use currentRaffleBlock/latest mined block for the due raffle.
-    // Default is manual admin commit via the top admin panel; auto-commit must be
-    // explicitly enabled with raffle_auto_commit=true.
-    const currentRaffleBlock = bitcoin.getCurrentRaffleBlock(currentHeight);
-    const blockAlreadyNotified = parseInt(db.getSetting('raffle_block_notified') || '0', 10);
-    const raffleAlreadyRun = !!db.findRaffleByBlock(currentRaffleBlock);
-    const autoCommit = db.getSetting('raffle_auto_commit') === 'true';
+    // following cycle, so the due raffle is the latest mined adjustment block.
+    // Auto mode is the default (the site promises an automatic draw); the admin can
+    // switch to manual with raffle_commit_mode=manual, in which case an alert is sent.
+    let outcome;
+    try {
+        outcome = await raffleService.autoDrawIfDue();
+    } catch (err) {
+        const failedBlock = bitcoin.getCurrentRaffleBlock(currentHeight);
+        await alertAdminOnce(`draw-error:${failedBlock}`,
+            `❌ <b>Raffle draw failed</b> for block #${failedBlock.toLocaleString()}\n\n${err.message}\n\nRetrying every 5 minutes. You can also run it manually: ${process.env.BASE_URL || ''}/admin`);
+        throw err;
+    }
 
-    if (autoCommit && currentRaffleBlock > 0 && blockAlreadyNotified !== currentRaffleBlock && !raffleAlreadyRun) {
-        await raffleService.commitRealRaffle({ notifyWinner: true });
-        db.setSetting('raffle_block_notified', String(currentRaffleBlock));
+    if (outcome.action === 'committed') {
+        db.setSetting('raffle_block_notified', String(outcome.block));
+    } else if (outcome.action === 'manual_due') {
+        await alertAdminOnce(`manual-due:${outcome.block}`,
+            `🎰 <b>Raffle block #${outcome.block.toLocaleString()} is mined</b>\n\n${outcome.tickets} approved ticket(s). Draw mode is <b>manual</b>, so nothing was drawn.\nRun it at ${process.env.BASE_URL || ''}/admin`);
+    } else if (outcome.action === 'no_prize') {
+        await alertAdminOnce(`no-prize:${outcome.block}`,
+            `⚠️ <b>Raffle block #${outcome.block.toLocaleString()} is mined</b> with ${outcome.tickets} approved ticket(s), but the prize pool is empty, so no draw ran. Top up the pool and run it from ${process.env.BASE_URL || ''}/admin`);
+    }
+
+    // ── 3. Periods that ended without a draw but still hold approved tickets ──
+    // These are never drawn automatically (each draw spends half of the pool);
+    // the admin decides. One alert per period.
+    const latestBlock = bitcoin.getCurrentRaffleBlock(currentHeight);
+    const missed = (await raffleService.getMissedPeriods()).filter(period => period.block !== latestBlock);
+    for (const period of missed) {
+        await alertAdminOnce(`missed:${period.block}`,
+            `📭 <b>Undrawn raffle period</b>\n\nBlock #${period.block.toLocaleString()} was mined with ${period.approvedTickets} approved ticket(s) but no raffle ran.\nDecide whether to run a catch-up draw (it spends half of the pool): ${process.env.BASE_URL || ''}/admin`);
+    }
+}
+
+/**
+ * Send an admin Telegram alert once per key (kept in settings, last 50 keys),
+ * so a 5-minute watcher does not repeat itself.
+ */
+async function alertAdminOnce(key, message) {
+    let sent = [];
+    try { sent = JSON.parse(db.getSetting('raffle_alerts_sent') || '[]'); } catch (e) { sent = []; }
+    if (sent.includes(key)) return;
+    sent.push(key);
+    db.setSetting('raffle_alerts_sent', JSON.stringify(sent.slice(-50)));
+    for (const chatId of telegram.getAdminChatIds(db)) {
+        try { await telegram.sendMessage(chatId, message); }
+        catch (err) { console.error('Admin alert failed:', err.message); }
     }
 }
 

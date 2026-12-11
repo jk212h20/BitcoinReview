@@ -261,6 +261,38 @@ router.get('/raffle/real-preview', async (req, res) => {
 });
 
 /**
+ * GET /admin/raffle/missed
+ * Periods that ended with approved tickets but no draw.
+ */
+router.get('/raffle/missed', async (req, res) => {
+    try {
+        const missed = await raffleService.getMissedPeriods();
+        const fund = parseInt(db.getSetting('raffle_fund_sats') || '0', 10) || 0;
+        res.json({ success: true, missed, fundSats: fund, nextPrizeSats: Math.floor(fund / 2), mode: raffleService.getDrawMode() });
+    } catch (error) {
+        console.error('Missed periods error:', error);
+        res.status(500).json({ success: false, error: 'Failed to load missed periods: ' + error.message });
+    }
+});
+
+/**
+ * POST /admin/raffle/run-missed  { blockHeight }
+ * Catch-up draw for a missed period. Spends half of the current pool.
+ */
+router.post('/raffle/run-missed', async (req, res) => {
+    try {
+        const result = await raffleService.commitRealRaffle({ notifyWinner: true, blockHeight: req.body && req.body.blockHeight });
+        res.json({ success: true, message: 'Catch-up raffle committed.', raffle: result });
+    } catch (error) {
+        console.error('Catch-up raffle error:', error);
+        const status = error.code === 'DUPLICATE_RAFFLE'
+            ? 409
+            : ['NOT_DUE', 'NO_TICKETS', 'NO_PRIZE', 'DUPLICATE'].includes(error.code) ? 400 : 500;
+        res.status(status).json({ success: false, error: error.message, code: error.code });
+    }
+});
+
+/**
  * POST /admin/raffle/run-real
  * Commit the latest mined unrun difficulty-adjustment raffle.
  * Block and prize are recomputed server-side; browser cannot choose either.
@@ -966,7 +998,7 @@ router.post('/settings', (req, res) => {
         
         const allowedKeys = [
             'review_mode', 'review_link_mode', 'google_api_key',
-            'raffle_auto_trigger',
+            'raffle_auto_trigger', 'raffle_commit_mode',
             'contact_telegram', 'contact_email', 'contact_whatsapp'
         ];
         

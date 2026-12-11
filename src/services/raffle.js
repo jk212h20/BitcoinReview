@@ -11,6 +11,12 @@ function getBaseUrl() {
     return process.env.BASE_URL || `http://localhost:${process.env.PORT || 3000}`;
 }
 
+/* 'auto' (default) draws as soon as the adjustment block is mined, as the site
+   promises. 'manual' only alerts the admin and waits for the button. */
+function getDrawMode() {
+    return db.getSetting('raffle_commit_mode') === 'manual' ? 'manual' : 'auto';
+}
+
 function getFundSats() {
     return parseInt(db.getSetting('raffle_fund_sats') || '0', 10) || 0;
 }
@@ -28,6 +34,18 @@ function ticketSummary(ticket) {
         merchantName: ticket.merchant_name || '',
         reviewLink: ticket.review_link || ''
     };
+}
+
+/**
+ * Raffle periods that already ended (their adjustment block is mined), have
+ * approved tickets and no raffle yet. Without this list, tickets of a period
+ * that was not drawn in time are never drawn.
+ */
+async function getMissedPeriods() {
+    const info = await bitcoin.getRaffleInfo();
+    return db.getTicketBlockCounts()
+        .filter(row => row.raffle_block > 0 && row.raffle_block <= info.currentHeight && !db.findRaffleByBlock(row.raffle_block))
+        .map(row => ({ block: row.raffle_block, approvedTickets: row.count, latest: row.raffle_block === bitcoin.getCurrentRaffleBlock(info.currentHeight) }));
 }
 
 /**
@@ -164,27 +182,48 @@ async function sendWinnerNotifications(winningTicket, prizeSats, claimToken, blo
 async function commitRealRaffle(options = {}) {
     const notifyWinner = options.notifyWinner !== false;
     const preview = await getRealRafflePreview();
+    let blockHeight;
 
-    if (!preview.dueNow || preview.alreadyRun) {
-        const err = new Error(preview.alreadyRun ? 'This raffle has already been run.' : 'No mined raffle block is due right now.');
-        err.code = 'NOT_DUE';
-        err.preview = preview;
-        throw err;
-    }
-    if (preview.approvedTickets <= 0) {
-        const err = new Error('No approved tickets for this raffle period.');
-        err.code = 'NO_TICKETS';
-        err.preview = preview;
-        throw err;
-    }
-    if (preview.prizeAmountSats <= 0) {
-        const err = new Error('Prize pool is empty; cannot run a real raffle with a 0-sat prize.');
-        err.code = 'NO_PRIZE';
-        err.preview = preview;
-        throw err;
+    if (options.blockHeight !== undefined && options.blockHeight !== null) {
+        /* Catch-up draw for an earlier period. The block must be one of the
+           missed periods (mined, approved tickets, no raffle). */
+        const wanted = Number(options.blockHeight);
+        const missed = await getMissedPeriods();
+        if (!Number.isInteger(wanted) || !missed.some(period => period.block === wanted)) {
+            const err = new Error('That period is not a missed raffle period.');
+            err.code = 'NOT_DUE';
+            err.preview = preview;
+            throw err;
+        }
+        if (preview.prizeAmountSats <= 0) {
+            const err = new Error('Prize pool is empty; cannot run a real raffle with a 0-sat prize.');
+            err.code = 'NO_PRIZE';
+            err.preview = preview;
+            throw err;
+        }
+        blockHeight = wanted;
+    } else {
+        if (!preview.dueNow || preview.alreadyRun) {
+            const err = new Error(preview.alreadyRun ? 'This raffle has already been run.' : 'No mined raffle block is due right now.');
+            err.code = 'NOT_DUE';
+            err.preview = preview;
+            throw err;
+        }
+        if (preview.approvedTickets <= 0) {
+            const err = new Error('No approved tickets for this raffle period.');
+            err.code = 'NO_TICKETS';
+            err.preview = preview;
+            throw err;
+        }
+        if (preview.prizeAmountSats <= 0) {
+            const err = new Error('Prize pool is empty; cannot run a real raffle with a 0-sat prize.');
+            err.code = 'NO_PRIZE';
+            err.preview = preview;
+            throw err;
+        }
+        blockHeight = preview.targetBlock;
     }
 
-    const blockHeight = preview.targetBlock;
     const existingRaffle = db.findRaffleByBlock(blockHeight);
     if (existingRaffle) {
         const err = new Error('Raffle already run for this block.');
@@ -249,7 +288,7 @@ async function commitRealRaffle(options = {}) {
 
     return {
         id: raffle.id,
-        startBlock: preview.startBlock,
+        startBlock: Math.max(0, blockHeight - RAFFLE_PERIOD_BLOCKS),
         endBlock: blockHeight,
         blockHeight,
         blockHash,
@@ -267,8 +306,32 @@ async function commitRealRaffle(options = {}) {
     };
 }
 
+/**
+ * Called by the watcher every few minutes. Draws the latest mined period when
+ * it has approved tickets and the pool is funded, unless the admin chose
+ * manual mode. Never draws older periods on its own: each draw spends half of
+ * the pool, so catch-up draws need an explicit admin action.
+ * Returns what happened so the caller can notify the admin.
+ */
+async function autoDrawIfDue() {
+    const info = await bitcoin.getRaffleInfo();
+    const block = bitcoin.getCurrentRaffleBlock(info.currentHeight);
+    if (block <= 0 || db.findRaffleByBlock(block)) return { action: 'none', block };
+
+    const tickets = db.countValidTicketsForBlock(block);
+    if (tickets === 0) return { action: 'no_tickets', block };
+    if (Math.floor(getFundSats() / 2) <= 0) return { action: 'no_prize', block, tickets };
+    if (getDrawMode() === 'manual') return { action: 'manual_due', block, tickets };
+
+    const result = await commitRealRaffle({ notifyWinner: true });
+    return { action: 'committed', block, tickets, result };
+}
+
 module.exports = {
     RAFFLE_PERIOD_BLOCKS,
+    getDrawMode,
+    getMissedPeriods,
+    autoDrawIfDue,
     getRealRafflePreview,
     commitRealRaffle,
     buildClaimLink
