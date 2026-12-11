@@ -1,0 +1,131 @@
+# Development guide
+
+The human-facing overview lives in [README.md](README.md). This file is for people who run, change or deploy the app.
+
+## Stack
+
+- **Server:** Node.js (18 or later) and Express
+- **Pages:** EJS templates and Tailwind CSS, server-rendered
+- **Database:** SQLite through `sql.js` (an in-memory database saved to a file)
+- **Bitcoin data:** [mempool.space](https://mempool.space) (block heights and hashes)
+- **Merchant data:** [BTCMap](https://btcmap.org) API
+- **Prize delivery:** Lightning claim links (LNURL-withdraw) through an LND node
+- **Email:** Resend, when configured
+- **Notifications:** Telegram bot for admin alerts, when configured
+- **Hosting:** Railway, deployed from `main`
+
+## Project layout
+
+| Path | What is in it |
+| --- | --- |
+| `src/index.js` | App entry: middleware, routes, and the 5-minute watcher (`checkRaffleEvents()`) |
+| `src/routes/` | `pages.js` (HTML pages), `api.js` (JSON API), `admin.js` (admin panel and actions), `location.js` (per-location mini-sites) |
+| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js`, `database.js`, `email.js`, `telegram.js`, `price.js`, `anthropic.js`, `scraper.js`, `auth.js` |
+| `src/views/` | EJS templates. `layout.ejs` holds the shared head, header, footer and the Open Graph tags |
+| `src/tests/` | Plain Node test files, run by `npm test` |
+| `public/` | Static files: built CSS, fonts, images (`public/images/rr-*.webp` is the parrot artwork) |
+| `sponsors.config.js` | The Pool Partners shown on the home page |
+| `locations.config.js` | Location registry (each entry is a mini-site served at `/:slug`) |
+| `railway.json` | Railway build and deploy settings |
+| `.github/readme/` | Screenshots used in the README |
+
+## Run it locally
+
+```bash
+git clone https://github.com/jk212h20/BitcoinReview.git
+cd BitcoinReview
+npm ci
+cp .env.example .env
+npm run dev
+```
+
+Set at least `ADMIN_PASSWORD` in `.env`. Never commit `.env`, production credentials, database files or payment-provider tokens.
+
+Locally the Lightning node and Telegram bot are not configured, so the pages work but deposits, payouts and alerts do not. A scratch database is easiest for testing:
+
+```bash
+DATABASE_PATH=./data/test.db PORT=3000 BASE_URL=http://localhost:3000 node src/index.js
+```
+
+Run the full test suite with:
+
+```bash
+npm test
+```
+
+Build the production CSS with:
+
+```bash
+npm run build
+```
+
+## Useful URLs
+
+| URL | Purpose |
+| --- | --- |
+| `/api/health` | Health check used by Railway |
+| `/api/stats`, `/api/raffle-info`, `/api/raffle-fund` | Public JSON for the home page badges |
+| `/submit?merchant=<name>` | Opens the submit form with a merchant already selected. Unknown names are ignored |
+| `/admin` | Admin panel (needs `ADMIN_PASSWORD`) |
+
+## Environment variables
+
+| Variable | Purpose | Required |
+| --- | --- | --- |
+| `PORT` | HTTP port, normally supplied by Railway | No |
+| `DATABASE_PATH` | SQLite file location, for example `/data/reviews.db` | Yes in production |
+| `ADMIN_PASSWORD` | Admin dashboard password | Yes |
+| `BASE_URL` | Public base URL, used in claim links | Yes in production |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Enables the AI review-assistance tool | No |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Winner email notifications | No, but recommended |
+| `LND_REST_URL`, `LND_MACAROON` | LND node used to create invoices and pay claims | Required to take Lightning deposits and deliver prizes |
+| `DONATION_ADDRESS` | On-chain address shown on the home page | Recommended |
+| `AUTO_PAY_ENABLED`, `DEFAULT_PRIZE_SATS` | Automatic payout switch and default prize | No |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_APPROVE_TOKEN` | Admin alerts and one-tap approve links | No |
+
+See `.env.example` for the full set. Production values belong in Railway variables, not in GitHub or local files.
+
+## How a raffle runs
+
+1. A visitor submits a review. It waits for approval. The default is manual review in the admin panel, with a Telegram quick-approve link. An optional AI check helps but does not replace the moderator.
+2. Approved tickets join the raffle for the next difficulty-adjustment block (every 2,016 blocks).
+3. The watcher (`checkRaffleEvents()` in `src/index.js`) runs every 5 minutes. It warns the admin 144 blocks before a draw.
+4. When the adjustment block is mined, the draw runs. The default mode is `auto`. In `manual` mode (setting `raffle_commit_mode`) it only alerts the admin, who runs the draw from the panel.
+5. `winner_index = int(block_hash, 16) mod number_of_valid_tickets`, with tickets ordered by ID. The prize is half of the fund (`raffle_fund_sats`). The rest carries over.
+6. The winner gets an email with a claim link (`/claim/<token>`). Claiming pays through Lightning.
+7. Periods that were mined with approved tickets but never drawn are **not** drawn automatically. The admin gets one alert per period and can run a catch-up draw by hand. A catch-up draw spends half of the pool, so it needs an explicit decision.
+
+The site stores the trigger block, hash, ticket count, winning index and prize amount with each raffle, so any result can be checked by hand.
+
+## Pool Partners
+
+Edit `sponsors.config.js`. Each entry is `{ name, note, url, logo, logoBg }`. Only `name` is needed. `logo` is a path under `public/`, and `logoBg` is a CSS colour for a chip behind a white logo. No other code changes are needed.
+
+## Share card
+
+Link previews use `public/images/og-card.jpg` (1200 x 630), set in `src/views/layout.ejs`. The image URL carries a `?v=` number. Social platforms cache previews by exact URL, so raise the number when the image changes.
+
+## Deploy on Railway
+
+Railway runs the command in `railway.json` and checks `/api/health` after each deploy.
+
+1. Connect the GitHub repository to the Railway service.
+2. Configure production variables in Railway.
+3. Attach a persistent Railway Volume and set `DATABASE_PATH` to a file on it, for example `/data/reviews.db`.
+4. Keep the service at **exactly one replica**. The app uses an in-memory `sql.js` snapshot. The LNURL claim lock only protects processes that share the same volume, and two live processes can overwrite each other's whole-file snapshot. `overlapSeconds` in `railway.json` is `0` so an old and a new deployment never run against the same database at once. Do not raise it.
+5. Push a commit to the branch Railway deploys, currently `main`.
+6. Confirm that the build succeeds and `/api/health` returns successfully before treating the release as live.
+
+Rules for `railway.json`:
+
+- Values must have the type Railway's schema expects ([railway.com/railway.schema.json](https://railway.com/railway.schema.json)). `overlapSeconds` is a **number**. A string such as `"0"` makes every deploy fail with "Failed to parse your service config" while the old version keeps running.
+- A failed deploy does not change the public site. After a merge, check the deployment status, not only GitHub.
+
+A local change, a feature branch or an open pull request does not change the public website. A successful deploy of the deployed branch does.
+
+## Safe release practice
+
+- Small, content-only UX fixes may be committed after tests pass.
+- Changes to raffle integrity, payments, security or database migrations go through a separate pull request, independent review and an explicit merge decision.
+- Do not delete or alter historical raffle or payout records without a documented audit.
+- Run `npm test` and `npm run build` before opening a pull request.

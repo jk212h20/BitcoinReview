@@ -1,115 +1,107 @@
-# Reviews Raffle - Roatán
+<div align="center">
 
-Reviews Raffle rewards people who help local Roatán merchants get genuine reviews about Bitcoin payments. A visitor pays a participating merchant with Bitcoin, writes an honest review, submits the review link, and receives one entry after the review is approved.
+<img src="public/images/bitcoin-roatan-logo.png" alt="Bitcoin Roatán" width="120">
 
-The raffle is community funded. Half of the current raffle fund is offered as the next prize, while the other half stays in the fund for the following draw.
+# Bitcoin Reviews Raffle 🦜⚡
 
-## For participants
+**Review places on Roatán. Win Bitcoin.**
 
-1. Visit a merchant in Roatán and pay with Bitcoin, either on-chain or Lightning.
-2. Write an honest Google or Tripadvisor review that mentions the experience.
-3. Submit the review link at the site.
-4. The team approves valid entries.
-5. At the next Bitcoin difficulty-adjustment block, one approved entry wins the raffle.
+Pay a local shop in Bitcoin, write an honest review, and get a ticket in a community-funded raffle. The winner is picked by the Bitcoin blockchain itself. 🏝️🟠
 
-A Lightning address is optional. Winners receive a secure claim link and can use a Lightning wallet to collect the prize.
+[🌐 bitcoinreviewsraffle.com](https://bitcoinreviewsraffle.com) · [✍️ Submit a review](https://bitcoinreviewsraffle.com/submit) · [🧭 How it works](https://bitcoinreviewsraffle.com/how-it-works) · [🏪 Merchants](https://bitcoinreviewsraffle.com/merchants) · [🎰 Past raffles](https://bitcoinreviewsraffle.com/raffles)
 
-## How the draw is verifiable
+<br>
 
-The raffle follows Bitcoin's 2,016-block difficulty-adjustment cycle, roughly every two weeks.
+<a href="https://bitcoinreviewsraffle.com"><img src="public/images/og-card.jpg" alt="Bitcoin Reviews Raffle: a macaw next to a map pin with a Bitcoin symbol over a stilt house on Roatán. Review places on Roatán. Win Bitcoin." width="820"></a>
 
-- The draw uses the hash of the adjustment block.
-- Approved tickets are ordered by their ticket ID.
-- `integer(block hash) mod number of approved tickets` selects the winning entry.
+</div>
 
-Anyone can inspect the trigger block on [mempool.space](https://mempool.space) and repeat the calculation. The site stores the trigger block, hash, ticket count, winning index, and prize amount with each raffle.
+---
 
-## Review moderation
+## 👋 What is this?
 
-The default setting is manual review. The admin dashboard can approve or reject submitted reviews. An Anthropic API key enables an additional AI validation tool, but it does not replace the operator's responsibility for moderation.
+Roatán is an island with a growing number of places that take Bitcoin. Most visitors never find out, and most shops never hear that anyone used it.
 
-## Technical overview
+The Reviews Raffle fixes both with one small game:
 
-- **Server:** Node.js and Express
-- **Pages:** EJS templates and Tailwind CSS
-- **Database:** SQLite, managed through `sql.js`
-- **Bitcoin data:** Mempool.space
-- **Merchant data:** BTCMap
-- **Prize delivery:** Lightning claim links through the configured Lightning provider
-- **Email:** Resend when configured
-- **Hosting:** Railway
+- 🛍️ **You** spend Bitcoin at a local business and leave an honest review.
+- 🎟️ **You** get a raffle ticket for it.
+- 🏪 **The shop** gets a real review that says "I paid with Bitcoin here", which is the best advert for the next customer.
+- 🏝️ **The island** gets more Bitcoin payments, because now there is a reason to try.
 
-## Local development
+Every two weeks or so, one ticket wins **half of the prize pool**. The other half stays in the pool, so it keeps growing. The pool is paid for by the community, not by a company.
 
-### Requirements
+<div align="center">
+<a href="https://bitcoinreviewsraffle.com"><img src=".github/readme/home-hero.jpg" alt="The home page of bitcoinreviewsraffle.com: the next prize in sats, the next raffle block and a countdown to the draw" width="820"></a>
+</div>
 
-- Node.js 18 or later
-- npm
+## 🎟️ How to play
 
-### Start the app
+1. 🛒 **Pay in Bitcoin** at a participating shop, restaurant or tour on Roatán. On-chain or Lightning, both work.
+2. ⭐ **Write an honest review** on Google Maps or Tripadvisor. Say that you paid with Bitcoin.
+3. 📨 **[Submit the link](https://bitcoinreviewsraffle.com/submit)** with your email. A Lightning address is optional.
+4. ✅ **We check it.** A real person confirms that it is a genuine review of a Bitcoin payment, then your ticket counts.
+5. 🏆 **The draw happens by itself** when Bitcoin reaches the next difficulty-adjustment block. A winner gets an email with a claim link and collects the prize with any Lightning wallet.
 
-```bash
-git clone https://github.com/jk212h20/BitcoinReview.git
-cd BitcoinReview
-npm ci
-cp .env.example .env
-npm run dev
-```
+Reviewed three different shops? That is three tickets. 🎲
 
-Set at least `ADMIN_PASSWORD` in `.env`. Never commit `.env`, production credentials, database files, or payment-provider tokens.
+Not sure which shops take Bitcoin? Open the **[merchant list](https://bitcoinreviewsraffle.com/merchants)**.
 
-Run the full test suite with:
+<table>
+<tr>
+<td align="center"><img src=".github/readme/home-mobile.jpg" alt="The home page on a phone" width="260"></td>
+<td align="center"><img src=".github/readme/submit-mobile.jpg" alt="The submit form on a phone, with a merchant already filled in" width="260"></td>
+</tr>
+<tr>
+<td align="center"><sub>Works on a phone, which is where you will use it</sub></td>
+<td align="center"><sub>A merchant link can fill the form in for you</sub></td>
+</tr>
+</table>
 
-```bash
-npm test
-```
+## 🔍 Why you can trust the draw
 
-Build the production CSS with:
+Nobody picks the winner, not even us.
 
-```bash
-npm run build
-```
+- ⛓️ Bitcoin adjusts its mining difficulty every **2,016 blocks** (about two weeks).
+- 🎲 The hash of that block is a number nobody can predict or control.
+- 🧮 The winning ticket is `block hash mod number of tickets`. Tickets are ordered by ID.
+- 🔎 Every past raffle on the [results page](https://bitcoinreviewsraffle.com/raffles) shows the block, the hash and the sum. Check it on [mempool.space](https://mempool.space) and do the maths yourself.
 
-## Important environment variables
+## 🙌 How to get involved
 
-| Variable | Purpose | Required |
-| --- | --- | --- |
-| `PORT` | HTTP port, normally supplied by Railway | No |
-| `DATABASE_PATH` | SQLite file location | Yes in production |
-| `ADMIN_PASSWORD` | Admin dashboard password | Yes |
-| `BASE_URL` | Public base URL used in claim links | Yes in production |
-| `ANTHROPIC_API_KEY` | Enables AI review-assistance tool | No |
-| `RESEND_API_KEY` and `EMAIL_FROM` | Winner email notifications | No, but recommended |
-| Lightning-provider settings | Create and pay Lightning claims | Required to deliver prizes |
-| `TELEGRAM_BOT_TOKEN` and admin chat settings | Admin notifications | No |
+- 🛍️ **Visiting Roatán, or live here?** Pay in Bitcoin, write a review, [submit it](https://bitcoinreviewsraffle.com/submit). That is the whole game.
+- 🏪 **Run a business that takes Bitcoin?** List it for free on [bitcoinmap.app](https://bitcoinmap.app/adicionar), a community map of places that accept Bitcoin. Then tell your customers about the raffle: every review is free advertising. Your shop is missing from our list? [Open an issue](https://github.com/jk212h20/BitcoinReview/issues/new/choose) and we will look.
+- ⚡ **Want a bigger prize?** Add sats to the pool. The [home page](https://bitcoinreviewsraffle.com/#donate) has an on-chain address and a Lightning invoice. Every sat goes into the pool.
+- 🤝 **A business or an organization?** Add sats to the pool, then [open an issue](https://github.com/jk212h20/BitcoinReview/issues/new/choose) to get your name and logo on the home page as a Pool Partner.
+- 🐛 **Found a bug or have an idea?** [Open an issue](https://github.com/jk212h20/BitcoinReview/issues/new/choose). There are templates for bugs, features, content and design.
+- 💻 **A developer?** Pull requests are welcome. Start with [DEVELOPMENT.md](DEVELOPMENT.md).
+- 📣 **Tell a friend.** Sharing the link is the cheapest way to grow the pool.
 
-See `.env.example` for the full set of supported names. Production values belong in Railway variables, not in GitHub or local files.
+## 🤝 Pool Partners
 
-## Railway deployment
+These organizations are shown on the home page as partners of the raffle. The bigger the pool, the bigger the prize.
 
-Railway runs the app with the command in `railway.json` and checks `/api/health` after deployment.
+<div align="center">
+<img src=".github/readme/pool-partners.jpg" alt="Three cards from the home page: the Bitcoin Roatán, Bitcoin District and AmityAge logos with a short description each" width="760">
+</div>
 
-1. Connect the GitHub repository to the Railway service.
-2. Configure production variables in Railway.
-3. Attach a persistent Railway Volume and set `DATABASE_PATH` to a file on that volume, for example `/data/reviews.db`.
-4. Keep the service at exactly one Railway replica. The application uses an in-memory `sql.js` snapshot; the LNURL claim lock protects concurrent processes only when they share the same volume, while multiple replicas with independent snapshots are not a supported deployment. `railway.json` sets `overlapSeconds` to 0 so an old and a new deployment never run against the same database at once; do not raise it. Whole-file snapshots written by two live processes can still overwrite each other, which is why exactly one process must run.
-5. Push a commit to the branch Railway deploys, currently `main`.
-6. Confirm that the build succeeds and `/api/health` returns successfully before treating the release as live.
+- 🌐 [Bitcoin Roatán](https://bitcoinroatan.info): community and map of Bitcoin places on the island
+- 🏘️ [Bitcoin District](https://thebitcoindistrict.com): Bitcoin ecosystem within Próspera
+- 🎓 [AmityAge](https://www.amityage.com/bitcoin-center-roatan): Bitcoin Center Roatán, mining and education
 
-A local change, a feature branch, or an open pull request does not change the public website. A successful push to the deployed branch does.
+## 🧱 Under the hood
 
-## Safe release practice
+A small Node.js and Express app with server-rendered pages and a SQLite database. Bitcoin block data comes from [mempool.space](https://mempool.space), merchants come from [BTCMap](https://btcmap.org), and prizes go out over Lightning. It runs on Railway.
 
-- Small, content-only UX fixes may be committed and pushed to `main` after tests pass.
-- Changes to raffle integrity, payments, security, or database migrations must go through a separate pull request, independent review, and an explicit merge decision.
-- Do not delete or alter historical raffle or payout records without a documented audit.
+Setup, environment variables, the draw logic, deployment and release rules are all in **[DEVELOPMENT.md](DEVELOPMENT.md)**.
 
-## Useful links
+## 🔗 Links
 
-- Live site: https://bitcoinreviewsraffle.com/
-- Bitcoin Roatan: https://bitcoinroatan.info
-- BTCMap: https://btcmap.org
+- 🌐 [bitcoinreviewsraffle.com](https://bitcoinreviewsraffle.com)
+- 🏝️ [Bitcoin Roatán](https://bitcoinroatan.info)
+- 🗺️ [bitcoinmap.app](https://bitcoinmap.app)
+- 🔎 [mempool.space](https://mempool.space)
 
-## License
+## 📄 License
 
-MIT
+MIT. Made with ⚡ in Roatán 🌴
