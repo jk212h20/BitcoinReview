@@ -78,6 +78,18 @@
 
             <div x-show="realRaffleError" x-cloak class="mt-4 bg-red-100 text-red-700 rounded-lg p-4" x-text="realRaffleError"></div>
 
+            <div x-show="missedPeriods.length > 0" x-cloak class="mt-4 bg-yellow-50 border border-yellow-300 rounded-lg p-4">
+                <h3 class="font-bold text-yellow-900 mb-1">📭 Undrawn periods with approved tickets</h3>
+                <p class="text-sm text-yellow-800 mb-3">These periods ended without a raffle. Each catch-up draw spends half of the current pool, so it only runs when you press the button.</p>
+                <template x-for="period in missedPeriods" :key="period.block">
+                    <div class="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-yellow-200">
+                        <div class="text-sm"><strong x-text="'Block #' + period.block.toLocaleString()"></strong> · <span x-text="period.approvedTickets + ' approved ticket(s)'"></span></div>
+                        <button type="button" @click="runMissedPeriod(period)" :disabled="realRaffleLoading"
+                            class="bg-yellow-600 hover:bg-yellow-700 text-white px-4 py-1.5 rounded-lg text-sm font-semibold disabled:opacity-50">Run catch-up draw</button>
+                    </div>
+                </template>
+            </div>
+
             <div x-show="realRaffleResult" x-cloak class="mt-4 bg-green-100 text-green-900 rounded-lg p-4 border border-green-200">
                 <template x-if="realRaffleResult">
                     <div>
@@ -413,7 +425,15 @@
                             <option value="true">Auto-Pay (Lightning payment sent automatically)</option>
                         </select>
                         <p class="text-xs text-gray-500 mt-1" x-text="autoPayMode === 'true' ? 'Winner will be paid automatically via Lightning when the raffle block is mined.' : 'Raffle result is committed automatically, but you must pay the winner manually.'"></p>
-                        <p class="text-xs text-gray-400 mt-1">Note: The raffle result is <strong>always</strong> determined automatically by the trigger block hash. This setting only controls whether payment is also automatic.</p>
+                        <p class="text-xs text-gray-400 mt-1">This setting only controls whether payment is also automatic.</p>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Raffle draw when the block is mined</label>
+                        <select x-model="commitMode" class="w-full px-4 py-2 border rounded-lg">
+                            <option value="auto">Automatic (recommended): the server draws as soon as the block is mined</option>
+                            <option value="manual">Manual: wait for the "Run Real Raffle" button (you get an alert)</option>
+                        </select>
+                        <p class="text-xs text-gray-500 mt-1" x-text="commitMode === 'manual' ? 'Nothing is drawn until you press the button. The public site still says the draw is automatic.' : 'The latest mined period is drawn within about 5 minutes. Older undrawn periods always wait for you.'"></p>
                     </div>
                 </div>
                 <div class="mt-4 flex items-center gap-3">
@@ -784,6 +804,8 @@ function adminDashboard() {
         realRafflePreview: ${JSON.stringify(typeof realRafflePreview !== 'undefined' ? realRafflePreview : null)},
         realRaffleLoading: false,
         realRaffleError: '',
+        missedPeriods: [],
+        missedNextPrize: 0,
         realRaffleResult: null,
         raffleBlockHeight: '',
         prizeAmount: '',
@@ -799,8 +821,52 @@ function adminDashboard() {
                 const data = await response.json();
                 if (data.success) this.realRafflePreview = data.preview;
                 else this.realRaffleError = data.error || 'Failed to refresh raffle preview';
+                await this.loadMissedPeriods();
             } catch (error) {
                 this.realRaffleError = 'Error refreshing raffle preview: ' + error.message;
+            }
+            this.realRaffleLoading = false;
+        },
+
+        async loadMissedPeriods() {
+            try {
+                const response = await fetch('/api/admin/raffle/missed');
+                const data = await response.json();
+                if (data.success) {
+                    this.missedNextPrize = data.nextPrizeSats;
+                    // The latest mined period is run with the main button above.
+                    const latest = this.realRafflePreview ? this.realRafflePreview.latestMinedRaffleBlock : 0;
+                    this.missedPeriods = data.missed.filter(function(p) { return p.block !== latest; });
+                }
+            } catch (error) {
+                this.missedPeriods = [];
+            }
+        },
+
+        async runMissedPeriod(period) {
+            const msg = 'Run a CATCH-UP raffle for block #' + period.block.toLocaleString() + '?\\n\\n' +
+                'Approved tickets: ' + period.approvedTickets + '\\n' +
+                'Prize: about ' + this.missedNextPrize.toLocaleString() + ' sats (half of the current pool)\\n\\n' +
+                'This reserves the prize from the pool and creates a winner claim link.';
+            if (!confirm(msg)) return;
+            this.realRaffleLoading = true;
+            this.realRaffleError = '';
+            this.realRaffleResult = null;
+            try {
+                const response = await fetch('/api/admin/raffle/run-missed', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ blockHeight: period.block })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    this.realRaffleResult = data.raffle;
+                    await this.refreshRealRafflePreview();
+                } else {
+                    this.realRaffleError = data.error || 'Failed to run the catch-up raffle';
+                }
+            } catch (error) {
+                this.realRaffleError = 'Error running the catch-up raffle: ' + error.message;
             }
             this.realRaffleLoading = false;
         },
@@ -1136,6 +1202,7 @@ function settingsPanel() {
         reviewMode: 'manual_review',
         reviewLinkMode: 'google',
         autoPayMode: 'false',
+        commitMode: 'auto',
         reviewSaving: false,
         reviewMsg: '',
         reviewOk: false,
@@ -1155,6 +1222,7 @@ function settingsPanel() {
                         this.reviewMode = d.settings.review_mode || 'manual_review';
                         this.reviewLinkMode = d.settings.review_link_mode || 'google';
                         this.autoPayMode = d.settings.raffle_auto_trigger || 'false';
+                        this.commitMode = d.settings.raffle_commit_mode === 'manual' ? 'manual' : 'auto';
                         this.contactTelegram = d.settings.contact_telegram || '';
                         this.contactWhatsapp = d.settings.contact_whatsapp || '';
                         this.contactEmail = d.settings.contact_email || '';
@@ -1180,7 +1248,8 @@ function settingsPanel() {
                 const data = await this._saveSubset({
                     review_mode: this.reviewMode,
                     review_link_mode: this.reviewLinkMode,
-                    raffle_auto_trigger: this.autoPayMode
+                    raffle_auto_trigger: this.autoPayMode,
+                    raffle_commit_mode: this.commitMode
                 });
                 if (data.success) {
                     this.reviewOk = true;

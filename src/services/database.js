@@ -247,7 +247,8 @@ async function initializeDatabase() {
         ['review_link_mode', 'google'],         // 'google' or 'all' (all = major review sites)
         ['google_api_key', ''],
         ['raffle_auto_trigger', 'false'],        // 'true' or 'false'
-        ['raffle_auto_commit', 'false'],         // 'true' commits raffle automatically when block is mined; false requires admin button
+        ['raffle_auto_commit', 'false'],         // legacy and ignored; see raffle_commit_mode
+        ['raffle_commit_mode', 'auto'],          // 'auto' draws when the adjustment block is mined; 'manual' waits for the admin button (an alert is sent)
         ['raffle_warning_sent_block', '0'],      // block number of last sent 144-warning
         ['raffle_block_notified', '0'],          // block number of last block-mined notification
         ['extra_telegram_chats', ''],            // comma-separated extra admin chat IDs
@@ -555,6 +556,18 @@ function getTicketById(id) {
         LEFT JOIN users u ON t.user_id = u.id 
         WHERE t.id = ?
     `, [id]);
+}
+
+/* Approved tickets grouped by the raffle period (block) they belong to. */
+function getTicketBlockCounts() {
+    return query(`
+        SELECT t.raffle_block AS raffle_block, COUNT(*) AS count
+        FROM tickets t
+        JOIN users u ON t.user_id = u.id
+        WHERE t.is_valid = 1 AND u.is_active = 1 AND t.raffle_block IS NOT NULL
+        GROUP BY t.raffle_block
+        ORDER BY t.raffle_block
+    `);
 }
 
 function countValidTicketsForBlock(raffleBlock) {
@@ -1049,6 +1062,7 @@ module.exports = {
     getUnvalidatedTickets,
     getTicketById,
     countValidTicketsForBlock,
+    getTicketBlockCounts,
     
     // Raffle functions
     createRaffle,
