@@ -450,6 +450,15 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
             init() {
                 var self = this;
                 window._setMerchantName = function(name) { self.merchantName = name; };
+                // Pre-select a merchant from ?merchant=<name> (used by the QR posters at merchants).
+                // Only merchants on the Roatan Bitcoin map are eligible, so unknown names are ignored.
+                try {
+                    var wanted = (new URLSearchParams(window.location.search).get('merchant') || '').trim().toLowerCase();
+                    if (wanted) {
+                        var hit = _merchants.find(function(m) { return m.name.trim().toLowerCase() === wanted; });
+                        if (hit) pickMerchant(hit.name);
+                    }
+                } catch (e) { /* ignore a malformed query string */ }
                 // Clear merchant if user edits the input after selection
                 document.getElementById('merchant-input').addEventListener('input', function() {
                     if (self.merchantName && this.value !== self.merchantName) {
