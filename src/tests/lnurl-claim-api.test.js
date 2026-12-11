@@ -33,8 +33,8 @@ async function main() {
 
     try {
         await db.initializeDatabase();
-        const unknownRaffle = db.createRaffle(939456, 'unknown-outcome-hash', 1, 0, null, 100);
-        db.setRaffleClaimToken(unknownRaffle.id, 'unknown-outcome-token', '2030-01-01T00:00:00.000Z');
+        db.setSetting('raffle_fund_sats', '100');
+        const unknownRaffle = db.createRaffle(939456, 'unknown-outcome-hash', 1, 0, null, 100, 100, 'unknown-outcome-token', '2030-01-01T00:00:00.000Z');
 
         let paymentCalls = 0;
         lightning.decodePayReq = async () => ({ num_satoshis: '100' });
@@ -54,8 +54,8 @@ async function main() {
         assert.match(retryResponse.body.reason, /already being processed|reconciled/i, 'a retry must not receive another payment slot');
         assert.strictEqual(paymentCalls, 1, 'an unknown outcome must not be paid a second time');
 
-        const failedRaffle = db.createRaffle(939457, 'definitive-failure-hash', 1, 0, null, 101);
-        db.setRaffleClaimToken(failedRaffle.id, 'definitive-failure-token', '2030-01-01T00:00:00.000Z');
+        db.setSetting('raffle_fund_sats', '101');
+        const failedRaffle = db.createRaffle(939457, 'definitive-failure-hash', 1, 0, null, 101, 101, 'definitive-failure-token', '2030-01-01T00:00:00.000Z');
         lightning.decodePayReq = async () => ({ num_satoshis: '101' });
         lightning.payInvoice = async () => {
             const error = new Error('invoice rejected before dispatch');
@@ -67,8 +67,8 @@ async function main() {
         assert.match(failedResponse.body.reason, /Payment failed/i, 'definitive failure must be reported as a payment failure');
         assert.strictEqual(db.findRaffleByClaimToken('definitive-failure-token').claim_status, 'pending', 'definitive pre-dispatch failure must release the claim');
 
-        const underpaidRaffle = db.createRaffle(939458, 'underpaid-hash', 1, 0, null, 102);
-        db.setRaffleClaimToken(underpaidRaffle.id, 'underpaid-token', '2030-01-01T00:00:00.000Z');
+        db.setSetting('raffle_fund_sats', '102');
+        const underpaidRaffle = db.createRaffle(939458, 'underpaid-hash', 1, 0, null, 102, 102, 'underpaid-token', '2030-01-01T00:00:00.000Z');
         lightning.decodePayReq = async () => ({ num_satoshis: '101' });
         lightning.payInvoice = async () => {
             paymentCalls += 1;

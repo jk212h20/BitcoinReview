@@ -110,8 +110,8 @@ async function testCrossProcessReservation(raffle) {
 async function main() {
     try {
         await db.initializeDatabase();
-        const raffle = db.createRaffle(939456, 'claim-lock-hash', 1, 0, null, 100);
-        db.setRaffleClaimToken(raffle.id, 'claim-lock-token', '2030-01-01T00:00:00.000Z');
+        db.setSetting('raffle_fund_sats', '100');
+        const raffle = db.createRaffle(939456, 'claim-lock-hash', 1, 0, null, 100, 100, 'claim-lock-token', '2030-01-01T00:00:00.000Z');
 
         await testCrossProcessReservation(raffle);
         await db.initializeDatabase();
