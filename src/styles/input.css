@@ -7,3 +7,36 @@
 .bitcoin-orange { color: #f7931a; }
 .bg-bitcoin-orange { background-color: #f7931a; }
 .border-bitcoin-orange { border-color: #f7931a; }
+
+
+/* ── Parrot theme: same palette and type as the share card ───────────── */
+@font-face {
+  font-family: 'Anton';
+  src: url('/fonts/anton-latin-400.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+body { color: #1C2B3A; }
+.rr-display { font-family: Anton, Impact, 'Arial Narrow', sans-serif; text-transform: uppercase; letter-spacing: .02em; font-weight: 400; }
+.rr-tagline { font-family: Georgia, 'Times New Roman', serif; font-weight: 700; }
+/* halftone dots, like the pin on the card */
+.rr-halftone::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background-image: radial-gradient(rgba(27, 90, 102, .30) 1.5px, transparent 1.8px);
+  background-size: 13px 13px;
+}
+/* torn cream paper edge. --bottom sits at the bottom of a teal block; --top hangs from the top of a dark footer */
+.rr-torn {
+  position: absolute; left: 0; width: 100%; height: 30px; pointer-events: none; z-index: 5;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 30' preserveAspectRatio='none'><path fill='%23F5E9D0' d='M0,30 L0,14 L24,7 L50,4 L66,20 L83,14 L115,4 L145,9 L160,5 L187,16 L203,10 L219,20 L246,4 L286,21 L303,10 L337,21 L352,21 L384,15 L399,10 L414,20 L432,12 L459,7 L490,6 L522,12 L553,8 L570,21 L602,9 L627,6 L658,5 L690,4 L723,9 L752,20 L779,13 L807,21 L835,14 L858,10 L897,8 L933,10 L949,21 L972,19 L1001,13 L1038,17 L1061,22 L1077,6 L1107,16 L1126,13 L1144,18 L1171,4 L1200,14 L1200,30 Z'/></svg>") repeat-x center / 1200px 100%;
+}
+.rr-torn--bottom { bottom: -1px; }
+.rr-torn--top { top: -1px; transform: scaleY(-1); }
+.rr-deco { position: absolute; pointer-events: none; user-select: none; }
+.rr-footer .text-gray-400 { color: rgba(245, 233, 208, .82); }
+.rr-footer .border-gray-700 { border-color: rgba(245, 233, 208, .22); }
+@media (prefers-reduced-motion: no-preference) {
+  .rr-bob { animation: rr-bob 6s ease-in-out infinite; }
+  @keyframes rr-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-8px) rotate(1.5deg); } }
+}
