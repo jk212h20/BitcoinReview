@@ -172,10 +172,11 @@ ${typeof sponsors !== 'undefined' && sponsors && sponsors.length ? `
         </p>
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mb-8">
             ${sponsors.map(function(s) {
-                var inner = (s.logo ? '<img src="' + s.logo + '" alt="" loading="lazy" class="h-16 w-auto shrink-0 rounded-lg">' : '') +
-                    '<div class="text-left"><div class="rr-display text-2xl text-navy">' + s.name + (s.url ? ' <span class="text-burnt text-lg">&#8599;</span>' : '') + '</div>' +
-                    (s.note ? '<div class="text-sm text-gray-700 mt-1">' + s.note + '</div>' : '') + '</div>';
-                var cls = 'flex items-center gap-4 bg-paper border-2 border-navy/10 rounded-xl p-5 min-h-[104px] shadow-sm hover:shadow-md hover:border-burnt transition';
+                var inner = '<div class="flex items-center justify-center h-24 w-full rounded-lg mb-4 px-4"' + (s.logoBg ? ' style="background:' + s.logoBg + '"' : '') + '>' +
+                    (s.logo ? '<img src="' + s.logo + '" alt="' + s.name + ' logo" loading="lazy" class="max-h-20 max-w-full w-auto object-contain">' : '<span class="rr-display text-2xl">' + s.name + '</span>') + '</div>' +
+                    '<div class="rr-display text-2xl text-navy">' + s.name + (s.url ? ' <span class="text-burnt text-lg">&#8599;</span>' : '') + '</div>' +
+                    (s.note ? '<div class="text-sm text-gray-700 mt-1">' + s.note + '</div>' : '');
+                var cls = 'flex flex-col items-center text-center bg-paper border-2 border-navy/10 rounded-xl p-5 shadow-sm hover:shadow-md hover:border-burnt transition';
                 return s.url
                     ? '<a href="' + s.url + '" target="_blank" rel="noopener" class="' + cls + '">' + inner + '</a>'
                     : '<div class="' + cls + '">' + inner + '</div>';
