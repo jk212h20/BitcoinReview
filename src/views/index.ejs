@@ -1,18 +1,26 @@
 <%- include('layout', { body: `
 <!-- Hero Section -->
-<section class="bg-gradient-to-br from-orange-500 to-yellow-500 text-white py-12 md:py-16">
-    <div class="max-w-6xl mx-auto px-4 text-center">
-        <h1 class="text-4xl md:text-6xl font-bold mb-4">
-            🌴 Reviews Raffle
+<section class="rr-halftone relative overflow-hidden bg-teal text-cream pt-12 pb-20 md:pt-16 md:pb-24">
+    <img src="/images/rr-palm.webp" alt="" width="720" height="515" class="rr-deco -top-8 -left-14 w-32 md:w-64 opacity-80 md:opacity-90" style="transform:rotate(-8deg)">
+    <img src="/images/rr-palm.webp" alt="" width="720" height="515" class="rr-deco -top-10 -right-14 w-32 md:w-60 opacity-80 md:opacity-90" style="transform:scaleX(-1) rotate(-6deg)">
+    <img src="/images/rr-hibiscus.webp" alt="" width="360" height="348" class="rr-deco hidden lg:block left-6 xl:left-16 bottom-16 w-32 xl:w-40 -rotate-6">
+    <img src="/images/rr-star.webp" alt="" width="200" height="195" class="rr-deco hidden md:block top-24 left-[14%] w-9 rotate-12">
+    <img src="/images/rr-star.webp" alt="" width="200" height="195" class="rr-deco hidden md:block top-40 right-[12%] w-7 -rotate-12">
+    <img src="/images/rr-star.webp" alt="" width="200" height="195" class="rr-deco top-5 left-1/2 w-6 rotate-6">
+    <img src="/images/rr-macaw.webp" alt="" width="520" height="875" class="rr-deco rr-bob hidden lg:block right-4 xl:right-12 bottom-14 w-40 xl:w-52 drop-shadow-xl">
+    <div class="relative z-10 max-w-6xl mx-auto px-4 text-center">
+        <h1 class="rr-display text-5xl md:text-7xl leading-none mb-4">
+            <span class="text-gold block">Bitcoin</span>
+            <span class="block">Reviews Raffle</span>
         </h1>
-        <p class="text-lg md:text-2xl mb-6 opacity-90">
-            Write a review, win Bitcoin! Supporting Bitcoin adoption in Roatan.
+        <p class="rr-tagline text-lg md:text-2xl mb-6">
+            Review places on Roatan. Win Bitcoin.
         </p>
 
         <!-- 🎯 PRIZE POOL — Centered, sats bold orange, USD below in smaller font -->
-        <div id="hero-prize-wrapper" class="hidden bg-white rounded-lg shadow-2xl p-6 md:p-8 max-w-2xl mx-auto mb-6 ring-4 ring-white/30 text-center">
+        <div id="hero-prize-wrapper" class="hidden bg-paper text-navy rounded-lg shadow-2xl p-6 md:p-8 max-w-2xl mx-auto mb-6 ring-4 ring-cream/40 text-center">
             <div class="text-xs md:text-sm font-semibold uppercase tracking-widest text-gray-500 mb-2">⚡ Next Raffle Prize</div>
-            <div class="text-3xl md:text-5xl font-bold text-bitcoin leading-tight">
+            <div class="rr-display text-4xl md:text-6xl text-burnt leading-tight">
                 <span id="hero-prize-sats">0</span>
                 <span class="text-xl md:text-2xl font-semibold">sats</span>
             </div>
@@ -31,34 +39,35 @@
         </div>
 
         <div class="flex flex-col sm:flex-row gap-4 justify-center">
-            <a href="/submit" class="bg-white text-orange-600 px-8 py-3 rounded-lg font-bold hover:bg-gray-100 transition">
+            <a href="/submit" class="rr-display text-lg tracking-wider bg-burnt text-cream px-8 py-3 rounded-lg hover:brightness-110 transition shadow-lg">
                 Submit a Review
             </a>
-            <a href="/how-it-works" class="border-2 border-white px-8 py-3 rounded-lg font-bold hover:bg-white/10 transition">
+            <a href="/how-it-works" class="rr-display text-lg tracking-wider border-2 border-cream px-8 py-3 rounded-lg hover:bg-cream/10 transition">
                 How It Works
             </a>
         </div>
     </div>
+    <div class="rr-torn rr-torn--bottom" aria-hidden="true"></div>
 </section>
 
 <!-- Stats Section -->
-<section class="py-12 bg-white">
+<section class="py-12 bg-paper">
     <div class="max-w-6xl mx-auto px-4">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
             <div class="p-4">
-                <div class="text-3xl font-bold text-bitcoin">${typeof userCount !== 'undefined' ? userCount : 0}</div>
+                <div class="rr-display text-4xl text-burnt">${typeof userCount !== 'undefined' ? userCount : 0}</div>
                 <div class="text-gray-600">Participants</div>
             </div>
             <div class="p-4">
-                <div class="text-3xl font-bold text-bitcoin">${typeof ticketCount !== 'undefined' ? ticketCount : 0}</div>
+                <div class="rr-display text-4xl text-burnt">${typeof ticketCount !== 'undefined' ? ticketCount : 0}</div>
                 <div class="text-gray-600">Current Entries</div>
             </div>
             <div class="p-4">
-                <div class="text-3xl font-bold text-bitcoin">${typeof raffleInfo !== 'undefined' && raffleInfo ? raffleInfo.blocksUntilNext : '...'}</div>
+                <div class="rr-display text-4xl text-burnt">${typeof raffleInfo !== 'undefined' && raffleInfo ? raffleInfo.blocksUntilNext : '...'}</div>
                 <div class="text-gray-600">Blocks to Raffle</div>
             </div>
             <div class="p-4">
-                <div class="text-3xl font-bold text-bitcoin">⚡</div>
+                <div class="rr-display text-4xl text-burnt">⚡</div>
                 <div class="text-gray-600">Lightning Prizes</div>
             </div>
         </div>
@@ -81,22 +90,23 @@ ${typeof recentlyReviewedMerchant !== 'undefined' && recentlyReviewedMerchant ? 
 ` : ''}
 
 <!-- How It Works -->
-<section class="py-16 bg-gray-50">
-    <div class="max-w-6xl mx-auto px-4">
-        <h2 class="text-3xl font-bold text-center mb-12">How It Works</h2>
+<section class="relative overflow-hidden py-16 bg-cream">
+    <img src="/images/rr-hibiscus.webp" alt="" width="360" height="348" loading="lazy" class="rr-deco hidden md:block -right-10 -top-6 w-40 opacity-95">
+    <div class="relative max-w-6xl mx-auto px-4">
+        <h2 class="rr-display text-4xl text-center mb-12">How It Works <img src="/images/rr-star.webp" alt="" width="40" height="39" class="inline-block w-8 h-8 -mt-2 ml-1 align-middle"></h2>
         <div class="grid md:grid-cols-3 gap-8">
             <div class="text-center">
-                <div class="w-16 h-16 bg-bitcoin text-white rounded-full flex items-center justify-center text-2xl font-bold mx-auto mb-4">1</div>
+                <div class="rr-display w-16 h-16 bg-burnt text-cream rounded-full flex items-center justify-center text-3xl mx-auto mb-4 shadow-md">1</div>
                 <h3 class="font-bold mb-2">Pay with Bitcoin</h3>
                 <p class="text-gray-600">Visit a merchant in Roatan and pay with Bitcoin (Onchain or Lightning)</p>
             </div>
             <div class="text-center">
-                <div class="w-16 h-16 bg-bitcoin text-white rounded-full flex items-center justify-center text-2xl font-bold mx-auto mb-4">2</div>
+                <div class="rr-display w-16 h-16 bg-burnt text-cream rounded-full flex items-center justify-center text-3xl mx-auto mb-4 shadow-md">2</div>
                 <h3 class="font-bold mb-2">Write a Review</h3>
                 <p class="text-gray-600">Leave a Google or Tripadvisor review mentioning your Bitcoin experience</p>
             </div>
             <div class="text-center">
-                <div class="w-16 h-16 bg-bitcoin text-white rounded-full flex items-center justify-center text-2xl font-bold mx-auto mb-4">3</div>
+                <div class="rr-display w-16 h-16 bg-burnt text-cream rounded-full flex items-center justify-center text-3xl mx-auto mb-4 shadow-md">3</div>
                 <h3 class="font-bold mb-2">Submit &amp; Win!</h3>
                 <p class="text-gray-600">Submit your review link to enter. A Lightning address is optional; winners can claim through a secure link.</p>
             </div>
@@ -111,9 +121,9 @@ ${typeof recentlyReviewedMerchant !== 'undefined' && recentlyReviewedMerchant ? 
 
 <!-- Latest Raffle Result (stays visible until next raffle) -->
 ${typeof latestRaffle !== 'undefined' && latestRaffle ? `
-<section class="py-12 bg-gradient-to-r from-yellow-400 to-orange-500 text-white">
+<section class="rr-halftone relative py-12 bg-teal-deep text-cream">
     <div class="max-w-4xl mx-auto px-4">
-        <h2 class="text-3xl font-bold text-center mb-6">🎉 Latest Raffle Result</h2>
+        <h2 class="rr-display text-4xl text-center mb-6">Latest Raffle Result <img src="/images/rr-star.webp" alt="" width="40" height="39" class="inline-block w-8 h-8 -mt-2 ml-1 align-middle"></h2>
         <div class="bg-white/20 backdrop-blur rounded-xl p-6 md:p-8">
             <div class="grid md:grid-cols-2 gap-6">
                 <div>
@@ -151,9 +161,9 @@ ${typeof latestRaffle !== 'undefined' && latestRaffle ? `
 ` : ''}
 
 <!-- Donation / Deposit Section -->
-<section class="py-16 bg-gray-50" id="donate">
+<section class="py-16 bg-paper" id="donate">
     <div class="max-w-5xl mx-auto px-4">
-        <h2 class="text-3xl font-bold text-center mb-4">⚡ Fund the Raffle</h2>
+        <h2 class="rr-display text-4xl text-center mb-4">Fund the Raffle <img src="/images/rr-star.webp" alt="" width="40" height="39" class="inline-block w-8 h-8 -mt-2 ml-1 align-middle"></h2>
         <p class="text-gray-600 text-center mb-6 max-w-2xl mx-auto">
             This raffle is 100% community funded. Every sat donated goes directly into the prize pool.
             Half of the fund is awarded each raffle — the rest carries over, so the pool keeps growing!

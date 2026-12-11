@@ -42,14 +42,15 @@
     <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
 </head>
-<body class="bg-gray-50 min-h-screen">
+<body class="bg-cream text-navy min-h-screen">
     <!-- Navigation -->
-    <nav class="bg-white shadow-sm">
+    <nav class="bg-paper border-b-2 border-navy/10">
         <div class="max-w-6xl mx-auto px-4 py-4">
             <div class="flex justify-between items-center">
                 <a href="/" class="flex items-center space-x-2" aria-label="Reviews Raffle home">
                     <img src="/images/bitcoin-roatan-raffle-logo.png" alt="Bitcoin Roatan logo" class="w-8 h-8" width="32" height="32">
-                    <span class="font-bold text-xl">Reviews Raffle</span>
+                    <span class="rr-display text-2xl leading-none pt-1">Reviews Raffle</span>
+                    <img src="/images/rr-star.webp" alt="" width="22" height="21" class="w-5 h-5 -ml-0.5 -mt-2">
                 </a>
                 <div class="hidden md:flex items-center space-x-6">
                     <a href="<%= locBase %>/" class="text-gray-600 hover:text-bitcoin">Home</a>
@@ -127,11 +128,14 @@
     </main>
 
     <!-- Footer -->
-    <footer class="bg-gray-800 text-white mt-16">
-        <div class="max-w-6xl mx-auto px-4 py-8">
+    <footer class="rr-footer relative overflow-hidden bg-teal-deep text-cream mt-20 pt-6">
+        <div class="rr-torn rr-torn--top" aria-hidden="true"></div>
+        <img src="/images/rr-hibiscus.webp" alt="" width="360" height="348" loading="lazy" class="rr-deco -left-8 -bottom-10 w-44 opacity-90 hidden md:block">
+        <img src="/images/rr-palm.webp" alt="" width="720" height="515" loading="lazy" class="rr-deco -right-16 -bottom-8 w-72 opacity-80 hidden md:block" style="transform:scaleX(-1)">
+        <div class="relative z-10 max-w-6xl mx-auto px-4 py-8">
             <div class="grid md:grid-cols-3 gap-8">
                 <div>
-                    <h3 class="font-bold text-lg mb-4">Reviews Raffle</h3>
+                    <h3 class="rr-display text-2xl mb-4">Reviews Raffle</h3>
                     <p class="text-gray-400"><%= (typeof location !== 'undefined' && location) ? location.description : 'Incentivizing Bitcoin adoption through community reviews.' %></p>
                     <% if (typeof allLocations !== 'undefined' && allLocations && allLocations.length > 1) { %>
                     <div class="mt-4">
