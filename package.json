@@ -9,7 +9,7 @@
     "start": "node --no-deprecation src/index.js",
     "dev": "node --watch src/index.js",
     "db:init": "node src/scripts/init-db.js",
-    "test": "node src/tests/raffle.test.js && node src/tests/real-raffle.test.js && node src/tests/raffle-autodraw.test.js && node src/tests/raffle-duplicate.test.js && node src/tests/lnurl-claim-lock.test.js && node src/tests/lnurl-claim-stale.test.js && node src/tests/admin-payout-exclusive.test.js && node src/tests/lnurl-claim-api.test.js && node src/tests/lightning-payment-safety.test.js && node src/tests/qr-deeplink.test.js && node src/tests/seo.test.js"
+    "test": "node src/tests/raffle.test.js && node src/tests/real-raffle.test.js && node src/tests/raffle-autodraw.test.js && node src/tests/raffle-duplicate.test.js && node src/tests/lnurl-claim-lock.test.js && node src/tests/lnurl-claim-stale.test.js && node src/tests/admin-payout-exclusive.test.js && node src/tests/lnurl-claim-api.test.js && node src/tests/lightning-payment-safety.test.js && node src/tests/qr-deeplink.test.js && node src/tests/seo.test.js && node src/tests/startup-resilience.test.js"
   },
   "keywords": [
     "bitcoin",

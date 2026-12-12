@@ -73,7 +73,7 @@ router.get('/:slug', resolveLocation, async (req, res) => {
         const userCount = db.getUserCount();
         const ticketCount = db.countValidTicketsForBlock(raffleInfo.nextRaffleBlock);
         const latestRaffle = db.getLatestRaffle();
-        const allRaffles = db.getAllRaffles();
+        const totalRaffles = db.getRaffleCount();
         const depositInfo = lightning.getDepositInfoCached();
         const totalDonations = db.getTotalDonationsReceived();
         const recentlyReviewedMerchant = db.getMostRecentlyReviewedMerchantByLocation(loc.slug);
@@ -84,7 +84,7 @@ router.get('/:slug', resolveLocation, async (req, res) => {
             userCount,
             ticketCount,
             latestRaffle,
-            totalRaffles: allRaffles.length,
+            totalRaffles,
             recentlyReviewedMerchant,
             onchainAddress: depositInfo.onchainAddress,
             lightningInvoice: depositInfo.lightningInvoice,

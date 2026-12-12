@@ -336,7 +336,11 @@ router.post('/submit-review', async (req, res) => {
  */
 router.get('/merchants', async (req, res) => {
     try {
-        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+        // Forcing a BTCMap re-download is admin-only; for everyone else the
+        // flag is ignored and they get the normal cached read.
+        const auth = require('../services/auth');
+        const wantsRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+        const forceRefresh = wantsRefresh && auth.isAuthenticated(req, res, db);
         const merchants = await btcmap.getMerchantList({ forceRefresh });
         res.json({
             success: true,
@@ -391,7 +395,7 @@ router.get('/raffle-info', async (req, res) => {
 router.get('/stats', async (req, res) => {
     try {
         const userCount = db.getUserCount();
-        const raffles = db.getAllRaffles();
+        const totalRaffles = db.getRaffleCount();
         
         // Gracefully handle blockchain API timeouts so healthcheck still passes
         let info = null;
@@ -408,7 +412,7 @@ router.get('/stats', async (req, res) => {
             stats: {
                 registeredUsers: userCount,
                 currentRaffleTickets: ticketCount,
-                totalRaffles: raffles.length,
+                totalRaffles,
                 nextRaffleBlock: info ? info.nextRaffleBlock : null,
                 blocksUntilRaffle: info ? info.blocksUntilNext : null,
                 timeEstimate: info ? info.timeEstimate : null

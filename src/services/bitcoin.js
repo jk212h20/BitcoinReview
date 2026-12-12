@@ -5,16 +5,22 @@
 
 const MEMPOOL_API = 'https://mempool.space/api';
 
+// Every upstream call has a hard timeout so a slow mempool.space can never
+// hang a request (or startup). Env overrides exist mainly for tests.
+const HEIGHT_TIMEOUT_MS = Number(process.env.BITCOIN_FETCH_TIMEOUT_MS) || 5000;
+const BLOCK_TIMEOUT_MS = Number(process.env.BITCOIN_FETCH_TIMEOUT_MS) || 10000;
+
 // Cache for raffle info to avoid slow API calls on every page load
 let raffleInfoCache = null;
 let raffleCacheTime = 0;
+let raffleInfoInFlight = null; // shared promise so concurrent callers trigger one upstream fetch
 const CACHE_TTL_MS = 300 * 1000; // Cache for 5 minutes
 
 /**
  * Get current block height
  */
 async function getCurrentBlockHeight() {
-    const response = await fetch(`${MEMPOOL_API}/blocks/tip/height`, { signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`${MEMPOOL_API}/blocks/tip/height`, { signal: AbortSignal.timeout(HEIGHT_TIMEOUT_MS) });
     if (!response.ok) {
         throw new Error('Failed to fetch block height');
     }
@@ -25,7 +31,7 @@ async function getCurrentBlockHeight() {
  * Get block hash for a specific height
  */
 async function getBlockHash(height) {
-    const response = await fetch(`${MEMPOOL_API}/block-height/${height}`);
+    const response = await fetch(`${MEMPOOL_API}/block-height/${height}`, { signal: AbortSignal.timeout(BLOCK_TIMEOUT_MS) });
     if (!response.ok) {
         throw new Error(`Failed to fetch block hash for height ${height}`);
     }
@@ -43,7 +49,7 @@ async function getBlock(hashOrHeight) {
         hash = await getBlockHash(hashOrHeight);
     }
     
-    const response = await fetch(`${MEMPOOL_API}/block/${hash}`);
+    const response = await fetch(`${MEMPOOL_API}/block/${hash}`, { signal: AbortSignal.timeout(BLOCK_TIMEOUT_MS) });
     if (!response.ok) {
         throw new Error(`Failed to fetch block ${hash}`);
     }
@@ -95,7 +101,23 @@ async function getRaffleInfo() {
     if (raffleInfoCache && (now - raffleCacheTime) < CACHE_TTL_MS) {
         return raffleInfoCache;
     }
-    
+
+    // Share one in-flight refresh between simultaneous callers
+    if (raffleInfoInFlight) {
+        return raffleInfoInFlight;
+    }
+
+    raffleInfoInFlight = refreshRaffleInfo(now).finally(() => {
+        raffleInfoInFlight = null;
+    });
+    return raffleInfoInFlight;
+}
+
+/**
+ * Fetch fresh raffle info and update the cache.
+ * Falls back to the stale cache if the upstream call fails.
+ */
+async function refreshRaffleInfo(now) {
     try {
         const currentHeight = await getCurrentBlockHeight();
         const currentRaffleBlock = getCurrentRaffleBlock(currentHeight);
