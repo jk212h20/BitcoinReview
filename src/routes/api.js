@@ -13,6 +13,7 @@ const btcmap = require('../services/btcmap');
 const lightning = require('../services/lightning');
 const anthropic = require('../services/anthropic');
 const telegram = require('../services/telegram');
+const payoutMode = require('../services/payout-mode');
 const price = require('../services/price');
 
 /**
@@ -620,6 +621,9 @@ function encodeLnurl(url) {
  */
 router.get('/lnurl/withdraw/:token', (req, res) => {
     try {
+        if (payoutMode.isManualPayout()) {
+            return res.status(400).json({ status: 'ERROR', reason: 'Prizes are paid manually. Open your claim link and enter a Lightning address.' });
+        }
         const { token } = req.params;
         const raffle = db.findRaffleByClaimToken(token);
         
@@ -668,6 +672,10 @@ router.get('/lnurl/withdraw/:token', (req, res) => {
  */
 router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
     try {
+        /* Manual payout mode never sends money from the site, whatever a wallet asks. */
+        if (payoutMode.isManualPayout()) {
+            return res.json({ status: 'ERROR', reason: 'Prizes are paid manually. Open your claim link and enter a Lightning address.' });
+        }
         const { token } = req.params;
         const { k1, pr } = req.query;
         
@@ -771,6 +779,46 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
  * GET /api/claim/:token/status
  * Poll endpoint for the claim page to check if prize has been claimed
  */
+/**
+ * POST /api/claim/:token/manual-payout
+ * Manual payout mode: the winner leaves a Lightning address. The claim stays
+ * pending, the admin gets a Telegram alert, pays from their own wallet and
+ * presses "Mark Paid". The claim token is the credential, as for the QR claim.
+ * Body: { lightningAddress }
+ */
+router.post('/claim/:token/manual-payout', async (req, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    try {
+        if (!payoutMode.isManualPayout()) {
+            return res.status(400).json({ success: false, error: 'Prizes are claimed with the QR code on the claim page.' });
+        }
+        const raffle = db.findRaffleByClaimToken(req.params.token);
+        if (!raffle) {
+            return res.status(404).json({ success: false, error: 'Claim link not found' });
+        }
+        if (raffle.claim_status === 'pending' && !raffle.manual_payout_requested_at
+            && raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
+            return res.status(400).json({ success: false, error: 'This claim link has expired' });
+        }
+        const address = payoutMode.normalizeLightningAddress(req.body && req.body.lightningAddress);
+        if (!address) {
+            return res.status(400).json({ success: false, error: 'Enter a Lightning address (it looks like an email address)' });
+        }
+        const result = db.requestManualPayout(raffle.id, address);
+        if (!result.changed) {
+            return res.status(409).json({ success: false, error: 'This prize can no longer be changed (' + result.reason + ')' });
+        }
+        telegram.notifyManualPayoutRequest(raffle, address, db).catch(err => {
+            console.error('Manual payout alert failed:', err.message);
+        });
+        console.log(`💸 Manual payout requested for raffle block ${raffle.block_height}`);
+        res.json({ success: true, message: 'Thanks! We will send your prize to this address.' });
+    } catch (error) {
+        console.error('Manual payout request error:', error);
+        res.status(500).json({ success: false, error: 'Something went wrong. Please try again.' });
+    }
+});
+
 router.get('/claim/:token/status', (req, res) => {
     try {
         const { token } = req.params;

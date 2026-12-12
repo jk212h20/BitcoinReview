@@ -764,7 +764,7 @@
                                 <tr class="border-b hover:bg-gray-50">
                                     <td class="py-2">#${r.block_height.toLocaleString()}</td>
                                     <td class="py-2">${r.total_tickets}</td>
-                                    <td class="py-2">${r.email || '-'}</td>
+                                    <td class="py-2">${r.email || '-'}${r.manual_payout_address && !r.paid_at ? '<div class="text-xs text-green-700 mt-1">⚡ Pay to: <code>' + r.manual_payout_address + '</code></div>' : ''}</td>
                                     <td class="py-2">${r.prize_amount_sats ? r.prize_amount_sats.toLocaleString() + ' sats' : '-'}</td>
                                     <td class="py-2">${r.claim_status === 'claimed' || r.paid_at ? '<span class="text-green-500">✓ Claimed</span>' : r.claim_status === 'expired' ? '<span class="text-gray-500">⏰ Expired</span>' : '<span class="text-yellow-500">⏳ Awaiting</span>'}</td>
                                     <td class="py-2 space-x-2">

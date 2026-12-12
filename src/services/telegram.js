@@ -251,6 +251,27 @@ async function notifyRaffleResult(raffle, winner, dbModule) {
 }
 
 /**
+ * Manual payout mode: tell admins a winner left a Lightning address to be paid.
+ * Sent immediately (not held for quiet hours): a winner is waiting.
+ */
+async function notifyManualPayoutRequest(raffle, address, dbModule) {
+    const chatIds = getAdminChatIds(dbModule);
+    if (chatIds.length === 0) return;
+    let message = `💸 <b>Winner is waiting for payment</b>\n\n`;
+    message += `Block: #${Number(raffle.block_height).toLocaleString()}\n`;
+    message += `Prize: ${Number(raffle.prize_amount_sats || 0).toLocaleString()} sats\n`;
+    message += `Pay to: <code>${escapeHtml(address)}</code>\n`;
+    message += `\nAfter paying from your wallet, press "Mark Paid": ${BASE_URL}/admin`;
+    for (const chatId of chatIds) {
+        try {
+            await sendMessage(chatId, message);
+        } catch (e) {
+            console.error(`Failed to notify chat ${chatId}:`, e.message);
+        }
+    }
+}
+
+/**
  * Notify admins about approaching raffle (144 blocks warning).
  * Always sent regardless of auto/manual mode. Respects quiet hours.
  * @param {number} raffleBlock - the upcoming raffle block
@@ -481,6 +502,7 @@ module.exports = {
     isQuietHours,
     notifyNewReview,
     notifyRaffleResult,
+    notifyManualPayoutRequest,
     notifyRaffleWarning,
     notifyRaffleBlockMined,
     deliverPendingNotifications,

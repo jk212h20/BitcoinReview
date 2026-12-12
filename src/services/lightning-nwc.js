@@ -41,6 +41,8 @@ const NOT_SENT_CODES = new Set([
 ]);
 
 const REQUIRED_METHODS = ['pay_invoice', 'make_invoice', 'lookup_invoice'];
+// Manual payout mode only receives: it needs no permission to spend.
+const RECEIVE_ONLY_METHODS = ['make_invoice', 'lookup_invoice'];
 
 /** True when `error` is the SDK error class of that name. */
 function isSdkError(error, className) {
@@ -256,8 +258,9 @@ async function payInvoice(payReq, amountSats = null) {
 async function getInfo() {
     const info = await getClient().getInfo();
     const methods = Array.isArray(info.methods) ? info.methods : [];
-    const missing = REQUIRED_METHODS.filter(m => !methods.includes(m));
-    return { info, methods, missing };
+    const required = require('./payout-mode').isManualPayout() ? RECEIVE_ONLY_METHODS : REQUIRED_METHODS;
+    const missing = required.filter(m => !methods.includes(m));
+    return { info, methods, missing, canPay: methods.includes('pay_invoice') };
 }
 
 module.exports = {
@@ -269,5 +272,6 @@ module.exports = {
     getInfo,
     closeClient,
     setClientForTests,
-    REQUIRED_METHODS
+    REQUIRED_METHODS,
+    RECEIVE_ONLY_METHODS
 };

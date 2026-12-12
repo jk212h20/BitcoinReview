@@ -13,6 +13,7 @@ const btcmap = require('../services/btcmap');
 const lightning = require('../services/lightning');
 const auth = require('../services/auth');
 const sponsors = require('../../sponsors.config');
+const payoutMode = require('../services/payout-mode');
 
 /**
  * Encode a URL as an LNURL (bech32-encoded, uppercase)
@@ -300,7 +301,9 @@ router.get('/claim/:token', (req, res) => {
         }
         
         // Check expiry
-        if (raffle.claim_status === 'pending' && raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
+        // A winner who already asked for a manual payout must not be expired out of it.
+        if (raffle.claim_status === 'pending' && !raffle.manual_payout_requested_at
+            && raffle.claim_expires_at && new Date(raffle.claim_expires_at) < new Date()) {
             db.markRaffleClaimExpired(raffle.id);
             raffle.claim_status = 'expired';
         }
@@ -314,6 +317,7 @@ router.get('/claim/:token', (req, res) => {
             title: 'Claim Your Prize - Reviews Raffle',
             raffle,
             lnurlEncoded,
+            payoutMode: payoutMode.getPayoutMode(),
             error: null
         });
     } catch (error) {

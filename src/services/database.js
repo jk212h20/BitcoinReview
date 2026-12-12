@@ -210,6 +210,15 @@ async function initializeDatabase() {
         db.run(`ALTER TABLE raffles ADD COLUMN claim_expires_at TEXT`);
         console.log('✅ Added claim_expires_at column to raffles');
     } catch (e) { /* already exists */ }
+    // Manual payout mode: where the winner asked to be paid (additive, nullable)
+    try {
+        db.run(`ALTER TABLE raffles ADD COLUMN manual_payout_address TEXT`);
+        console.log('✅ Added manual_payout_address column to raffles');
+    } catch (e) { /* already exists */ }
+    try {
+        db.run(`ALTER TABLE raffles ADD COLUMN manual_payout_requested_at TEXT`);
+        console.log('✅ Added manual_payout_requested_at column to raffles');
+    } catch (e) { /* already exists */ }
     try {
         db.run(`ALTER TABLE raffles ADD COLUMN claimed_at TEXT`);
         console.log('✅ Added claimed_at column to raffles');
@@ -967,12 +976,44 @@ function markRaffleClaimExpired(raffleId) {
     return changeRaffleClaimState(raffleId, 'pending', 'expired');
 }
 
+/**
+ * Manual payout mode: store where the winner wants to be paid.
+ * Allowed only while the claim is still pending and the prize unpaid; the
+ * winner may correct a typo by sending it again. Never changes claim_status.
+ */
+function requestManualPayout(raffleId, address) {
+    const raffle = queryOne(`SELECT id, claim_status, payment_status, paid_at FROM raffles WHERE id = ?`, [raffleId]);
+    if (!raffle) return { changed: false, reason: 'not_found' };
+    if (raffle.claim_status !== 'pending' || raffle.paid_at || raffle.payment_status === 'paid') {
+        return { changed: false, reason: raffle.claim_status === 'pending' ? 'already_paid' : raffle.claim_status };
+    }
+    run(
+        `UPDATE raffles SET manual_payout_address = ?, manual_payout_requested_at = datetime('now') WHERE id = ? AND claim_status = 'pending'`,
+        [address, raffleId]
+    );
+    return { changed: true };
+}
+
+/**
+ * Admin paid a winner by hand. A pending claim becomes 'claimed' (not
+ * 'expired'), so the winner's page says the prize was paid.
+ */
+function markRaffleManuallyPaid(raffleId) {
+    const raffle = queryOne(`SELECT claim_status FROM raffles WHERE id = ?`, [raffleId]);
+    if (!raffle) return { changed: false, status: null };
+    if (raffle.claim_status === 'pending') {
+        return changeRaffleClaimState(raffleId, 'pending', 'claimed', null);
+    }
+    return { changed: false, status: raffle.claim_status };
+}
+
 function getExpiredUnclaimedRaffles() {
     return query(`
         SELECT * FROM raffles 
         WHERE claim_status = 'pending' 
           AND claim_expires_at IS NOT NULL 
           AND claim_expires_at < datetime('now')
+          AND manual_payout_requested_at IS NULL
     `);
 }
 
@@ -1084,6 +1125,8 @@ module.exports = {
     markRaffleClaimed,
     markRaffleClaimExpired,
     getExpiredUnclaimedRaffles,
+    requestManualPayout,
+    markRaffleManuallyPaid,
     
     // Deposit address functions
     createDepositAddress,

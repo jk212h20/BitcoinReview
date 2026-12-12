@@ -419,7 +419,7 @@ async function isConfigured() {
             return { configured: false, reason: 'NWC_URL not set' };
         }
         try {
-            const { info, methods, missing } = await nwc.getInfo();
+            const { info, methods, missing, canPay } = await nwc.getInfo();
             if (missing.length) {
                 return {
                     configured: false,
@@ -433,7 +433,12 @@ async function isConfigured() {
                 pubkey: info.pubkey,
                 synced: true,
                 blockHeight: info.block_height,
-                methods
+                methods,
+                canPay,
+                // Manual mode never pays: a connection that can spend is more access than needed.
+                warning: (require('./payout-mode').isManualPayout() && canPay)
+                    ? 'PAYOUT_MODE=manual, but this NWC connection can pay invoices. Remove pay_invoice in the wallet to make it receive-only.'
+                    : undefined
             };
         } catch (error) {
             return { configured: false, reason: error.message };
