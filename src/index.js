@@ -95,11 +95,15 @@ const registrationLimiter = rateLimit({
 app.use('/api', apiLimiter);
 app.use('/api/register', registrationLimiter);
 
+// SEO helper for the shared <head> partial (src/views/seo-head.ejs)
+app.locals.seo = require('./services/seo');
+
 // Inject default location + allLocations into res.locals for all page renders
 const defaultLocation = locations.find(l => l.isDefault) || locations[0];
 app.use((req, res, next) => {
     res.locals.location = res.locals.location || defaultLocation;
     res.locals.allLocations = locations;
+    res.locals.canonicalPath = req.path;
 
     // Public contact info (admin-configurable via /admin settings panel)
     try {
@@ -352,7 +356,8 @@ app.use((req, res) => {
     }
     
     res.status(404).render('404', {
-        title: 'Not Found - Reviews Raffle'
+        title: 'Page Not Found | Bitcoin Reviews Raffle',
+        noindex: true
     });
 });
 

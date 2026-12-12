@@ -1,0 +1,28 @@
+<%
+    const m = seo.pageMeta({
+        path: typeof canonicalPath !== 'undefined' ? canonicalPath : '/',
+        location: typeof location !== 'undefined' ? location : null,
+        description: typeof description !== 'undefined' ? description : null,
+        noindex: typeof noindex !== 'undefined' ? noindex : false
+    });
+%>
+    <meta name="description" content="<%= m.description %>">
+<% if (m.robots) { %>    <meta name="robots" content="<%= m.robots %>">
+<% } %><% if (m.canonical) { %>    <link rel="canonical" href="<%= m.canonical %>">
+    <meta property="og:url" content="<%= m.canonical %>">
+<% } %>    <meta name="theme-color" content="#F7931A">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Bitcoin Reviews Raffle">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="<%= title %>">
+    <meta property="og:description" content="<%= m.description %>">
+    <meta property="og:image" content="<%= m.image %>">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="<%= m.imageAlt %>">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<%= title %>">
+    <meta name="twitter:description" content="<%= m.description %>">
+    <meta name="twitter:image" content="<%= m.image %>">
+<% if (m.jsonLd) { %>    <script type="application/ld+json"><%- JSON.stringify(m.jsonLd).replace(/</g, '\\u003c') %></script>
+<% } %>
