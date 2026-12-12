@@ -29,14 +29,14 @@
             <a href="/" class="text-bitcoin hover:underline">← Back to home</a>
         </div>
 
-        <% } else if (raffle.claim_status === 'claimed') { %>
-        <!-- Already Claimed -->
+        <% } else if (raffle.claim_status === 'claimed' || raffle.paid_at) { %>
+        <!-- Claimed, or paid out by the organiser -->
         <div class="text-center">
             <div class="text-6xl mb-4">✅</div>
-            <h1 class="text-3xl font-bold text-green-700 mb-2">Prize Claimed!</h1>
+            <h1 class="text-3xl font-bold text-green-700 mb-2"><%= raffle.paid_at && raffle.claim_status !== 'claimed' ? 'Prize Paid!' : 'Prize Claimed!' %></h1>
             <p class="text-gray-600 mb-4">
                 This prize of <strong class="text-bitcoin"><%= raffle.prize_amount_sats ? raffle.prize_amount_sats.toLocaleString() : '0' %> sats</strong> 
-                has already been claimed.
+                <%= raffle.paid_at && raffle.claim_status !== 'claimed' ? 'has been paid.' : 'has already been claimed.' %>
             </p>
             <% if (raffle.claimed_at) { %>
             <p class="text-sm text-gray-500">Claimed on <%= new Date(raffle.claimed_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) %></p>
@@ -50,8 +50,8 @@
             <div class="text-6xl mb-4">⏰</div>
             <h1 class="text-3xl font-bold text-yellow-700 mb-2">Claim Expired</h1>
             <p class="text-gray-600 mb-4">
-                This claim link has expired. The prize of <strong><%= raffle.prize_amount_sats ? raffle.prize_amount_sats.toLocaleString() : '0' %> sats</strong> 
-                has been returned to the raffle fund.
+                This claim link has expired, so the prize of <strong><%= raffle.prize_amount_sats ? raffle.prize_amount_sats.toLocaleString() : '0' %> sats</strong> 
+                can no longer be claimed here. If you think this is a mistake, please contact us.
             </p>
             <a href="/" class="mt-6 inline-block text-bitcoin hover:underline">← Back to home</a>
         </div>

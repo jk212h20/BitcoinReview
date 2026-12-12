@@ -245,7 +245,7 @@ router.get('/merchants', async (req, res) => {
         // flag is ignored and they get the normal cached read.
         const auth = require('../services/auth');
         const wantsRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-        const forceRefresh = wantsRefresh && auth.isAuthenticated(req, res, db);
+        const forceRefresh = wantsRefresh && Boolean(auth.isAuthenticated(req, res, db));
         const merchants = await btcmap.getMerchantList({ forceRefresh });
         res.json({
             success: true,

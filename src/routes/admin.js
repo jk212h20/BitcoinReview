@@ -15,14 +15,19 @@ const auth = require('../services/auth');
 const payoutMode = require('../services/payout-mode');
 const raffleService = require('../services/raffle');
 const btcmap = require('../services/btcmap');
+const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
+const { esc } = require('../services/html-escape');
 
 /**
  * Session/password authentication middleware.
  *
  * Accepts EITHER:
- *   - A valid signed session cookie (set via POST /admin/login), OR
- *   - A raw password via header/body/query (back-compat for existing fetch calls
- *     that carry X-Admin-Password, and for legacy Telegram links).
+ *   - A valid signed session cookie (set via POST /admin/login). A request that
+ *     changes state must also come from this site (see auth.requestIsSameOrigin),
+ *     otherwise a page on another site could make the admin's browser send it.
+ *   - A raw password in the X-Admin-Password header or request body, for
+ *     scripts. Never in the URL.
  *
  * When password auth succeeds, a fresh session cookie is issued so subsequent
  * requests don't need to keep re-sending the password.
@@ -37,22 +42,29 @@ function adminAuth(req, res, next) {
     if (auth.isAuthenticated(req, res, db)) {
         return next();
     }
+    if (req.csrfRejected) {
+        return res.status(403).json({ error: 'Cross-site request refused' });
+    }
     return res.status(401).json({ error: 'Unauthorized' });
 }
 
 /**
  * Token authentication middleware for Telegram one-tap links
- * Uses TELEGRAM_APPROVE_TOKEN env var (separate from admin password)
+ * Uses TELEGRAM_APPROVE_TOKEN env var (separate from admin password).
+ * The token is read from the query string (to show the confirmation page),
+ * the JSON/form body, or the X-Approve-Token header (to act).
  */
 function tokenAuth(req, res, next) {
-    const token = req.query.token || req.body.token || req.headers['x-approve-token'];
+    const token = String(req.query.token || (req.body && req.body.token) || req.headers['x-approve-token'] || '');
     const approveToken = process.env.TELEGRAM_APPROVE_TOKEN;
     
     if (!approveToken) {
         return res.status(500).send(minimalPage('❌ Error', 'TELEGRAM_APPROVE_TOKEN not configured'));
     }
     
-    if (token !== approveToken) {
+    const given = crypto.createHash('sha256').update(token).digest();
+    const wanted = crypto.createHash('sha256').update(approveToken).digest();
+    if (!crypto.timingSafeEqual(given, wanted)) {
         return res.status(401).send(minimalPage('❌ Invalid Token', 'The approve token is invalid or expired.'));
     }
     
@@ -72,7 +84,18 @@ function minimalPage(title, body, linkHtml) {
  * Sets an HttpOnly signed session cookie and returns { success, redirect }.
  * Used by the admin login form (which now POSTs instead of GETs).
  */
-router.post('/login', express.json(), (req, res) => {
+// Password guessing: 10 failed logins per 15 minutes per address. Successful
+// logins do not count, so the admin is not locked out by their own use.
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: 'Too many failed logins. Try again in 15 minutes.' }
+});
+
+router.post('/login', loginLimiter, express.json(), (req, res) => {
     const { password } = req.body || {};
     if (!password) {
         return res.status(400).json({ success: false, error: 'Password required' });
@@ -135,11 +158,11 @@ router.post('/change-password', (req, res) => {
             return res.status(401).json({ success: false, error: 'Current password is incorrect' });
         }
         auth.setPassword(newPassword, db);
-        // Rotate the session so the cookie is re-signed against the (same) key
-        // and sliding window restarts.
+        // End every session (also any a thief may hold), then give the caller a new one.
+        auth.revokeAllSessions(db);
         auth.setSessionCookie(res, req);
         console.log('🔑 Admin password changed');
-        return res.json({ success: true, message: 'Password updated. Stored in database; ADMIN_PASSWORD env is no longer used unless the DB value is cleared.' });
+        return res.json({ success: true, message: 'Password updated. All other sessions were signed out. Stored in database; ADMIN_PASSWORD env is no longer used unless the DB value is cleared.' });
     } catch (error) {
         console.error('Change password error:', error);
         return res.status(500).json({ success: false, error: 'Failed to change password' });
@@ -634,14 +657,10 @@ router.post('/raffle/:id/mark-paid', (req, res) => {
             return res.status(409).json({ error: 'Claim is processing; reconcile the Lightning payment before marking it paid' });
         }
         /* A payout made outside the app must also close the winner's LNURL
-           link, otherwise the same prize can be claimed again. In manual mode
-           the claim becomes 'claimed' so the winner's page says it was paid. */
+           link, otherwise the same prize can be claimed again. The claim becomes
+           'claimed' (not 'expired') so the winner's page says it was paid. */
         if (target && target.claim_status === 'pending') {
-            if (payoutMode.isManualPayout()) {
-                db.markRaffleManuallyPaid(target.id);
-            } else {
-                db.markRaffleClaimExpired(target.id);
-            }
+            db.markRaffleManuallyPaid(target.id);
         }
         db.markRafflePaid(parseInt(id));
         
@@ -916,69 +935,62 @@ router.post('/tickets/:id/ai-check', async (req, res) => {
 });
 
 /**
- * GET /admin/tickets/:id/quick-approve
- * One-tap approve from Telegram link (token auth, no admin password needed)
- * Returns a simple HTML response (not JSON) since it's tapped from a phone
+ * Telegram one-tap links.
+ *
+ * GET shows a confirmation page and changes nothing: link previews, mail and
+ * chat scanners and prefetchers fetch GET links on their own. The decision is
+ * made by the POST behind the button. The token travels in the form body.
  */
-router.get('/tickets/:id/quick-approve', tokenAuth, (req, res) => {
+function quickConfirmPage(req, res, action) {
+    const id = parseInt(req.params.id, 10);
+    const ticket = db.getTicketById(id);
+    if (!ticket) {
+        return res.status(404).send(minimalPage('❌ Not Found', `Ticket #${id} not found.`));
+    }
+    const merchant = esc(ticket.merchant_name || 'Unknown merchant');
+    const verb = action === 'approve' ? 'Approve' : 'Reject';
+    const button = `<form method="POST" action="/api/admin/tickets/${id}/quick-${action}" style="margin-top:20px">`
+        + `<input type="hidden" name="token" value="${esc(req.query.token)}">`
+        + `<button type="submit" style="font-size:18px;padding:12px 28px;border:0;border-radius:8px;color:#fff;background:${action === 'approve' ? '#16a34a' : '#dc2626'}">${action === 'approve' ? '✅' : '❌'} ${verb}</button></form>`;
+    return res.send(minimalPage(`${verb} ticket #${id}?`, merchant, button));
+}
+
+function quickDecide(req, res, approve) {
     try {
-        const { id } = req.params;
-        const ticket = db.getTicketById(parseInt(id));
+        const id = parseInt(req.params.id, 10);
+        const ticket = db.getTicketById(id);
         
         if (!ticket) {
             return res.status(404).send(minimalPage('❌ Not Found', `Ticket #${id} not found.`));
         }
+        const merchant = esc(ticket.merchant_name || 'Unknown merchant');
         
-        if (ticket.is_valid === 1) {
-            const merchant = ticket.merchant_name || 'Unknown merchant';
+        if (approve && ticket.is_valid === 1) {
             return res.send(minimalPage('✅ Already Approved', `Ticket #${id} — ${merchant} was already approved.`));
         }
-        
-        db.validateTicket(parseInt(id), true, 'Approved via Telegram');
-
-        // Notify other admins of the decision (non-blocking)
-        const updatedTicket = db.getTicketById(parseInt(id));
-        telegram.notifyTicketDecision(updatedTicket || ticket, true, null, db).catch(() => {});
-        
-        const merchant = ticket.merchant_name || 'Unknown merchant';
-        res.send(minimalPage('✅ Approved!', `Ticket #${id} — ${merchant}`, `<p style="margin-top:20px"><a href="${process.env.BASE_URL || ''}/admin">Go to Admin Dashboard</a></p>`));
-    } catch (error) {
-        console.error('Quick approve error:', error);
-        res.status(500).send(minimalPage('❌ Error', 'Error approving ticket. Please try again.'));
-    }
-});
-
-/**
- * GET /admin/tickets/:id/quick-reject
- * One-tap reject from Telegram link (token auth, no admin password needed)
- */
-router.get('/tickets/:id/quick-reject', tokenAuth, (req, res) => {
-    try {
-        const { id } = req.params;
-        const ticket = db.getTicketById(parseInt(id));
-        
-        if (!ticket) {
-            return res.status(404).send(minimalPage('❌ Not Found', `Ticket #${id} not found.`));
+        if (!approve && ticket.validation_reason && ticket.is_valid === 0 && ticket.validation_reason !== 'null') {
+            return res.send(minimalPage('❌ Already Rejected', `Ticket #${id} — ${merchant}: ${esc(ticket.validation_reason)}`));
         }
         
-        if (ticket.validation_reason && ticket.is_valid === 0 && ticket.validation_reason !== 'null') {
-            const merchant = ticket.merchant_name || 'Unknown merchant';
-            return res.send(minimalPage('❌ Already Rejected', `Ticket #${id} — ${merchant}: ${ticket.validation_reason}`));
-        }
-        
-        db.validateTicket(parseInt(id), false, 'Rejected via Telegram');
+        const reason = approve ? 'Approved via Telegram' : 'Rejected via Telegram';
+        db.validateTicket(id, approve, reason);
 
         // Notify other admins of the decision (non-blocking)
-        const updatedTicket = db.getTicketById(parseInt(id));
-        telegram.notifyTicketDecision(updatedTicket || ticket, false, 'Rejected via Telegram', db).catch(() => {});
+        const updatedTicket = db.getTicketById(id);
+        telegram.notifyTicketDecision(updatedTicket || ticket, approve, approve ? null : reason, db).catch(() => {});
         
-        const merchant = ticket.merchant_name || 'Unknown merchant';
-        res.send(minimalPage('❌ Rejected', `Ticket #${id} — ${merchant}`, `<p style="margin-top:20px"><a href="${process.env.BASE_URL || ''}/admin">Go to Admin Dashboard</a></p>`));
+        const link = `<p style="margin-top:20px"><a href="${esc(process.env.BASE_URL || '')}/admin">Go to Admin Dashboard</a></p>`;
+        res.send(minimalPage(approve ? '✅ Approved!' : '❌ Rejected', `Ticket #${id} — ${merchant}`, link));
     } catch (error) {
-        console.error('Quick reject error:', error);
-        res.status(500).send(minimalPage('❌ Error', 'Error rejecting ticket. Please try again.'));
+        console.error('Quick decision error:', error);
+        res.status(500).send(minimalPage('❌ Error', 'Error saving the decision. Please try again.'));
     }
-});
+}
+
+router.get('/tickets/:id/quick-approve', tokenAuth, (req, res) => quickConfirmPage(req, res, 'approve'));
+router.get('/tickets/:id/quick-reject', tokenAuth, (req, res) => quickConfirmPage(req, res, 'reject'));
+router.post('/tickets/:id/quick-approve', tokenAuth, (req, res) => quickDecide(req, res, true));
+router.post('/tickets/:id/quick-reject', tokenAuth, (req, res) => quickDecide(req, res, false));
 
 /**
  * GET /admin/settings

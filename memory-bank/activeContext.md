@@ -149,8 +149,10 @@ User reported "Too many requests" replacing the treasury log after only
 **Branch**: main (no open work branches)
 
 ### Auth
-- Admin auth: signed HttpOnly session cookie (30-day sliding); password
-  in DB hash (scrypt) overrides `ADMIN_PASSWORD` env once set.
+- Admin auth: signed HttpOnly session cookie (7-day sliding, ends on password
+  change); cookie-authenticated mutations must come from this site (Origin /
+  Sec-Fetch-Site check); password in DB hash (scrypt) overrides `ADMIN_PASSWORD`
+  env once set. Failed logins are rate limited.
 - No password ever in URL bar / browser history / server access logs.
 
 ### Spending

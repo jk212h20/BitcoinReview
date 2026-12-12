@@ -93,7 +93,7 @@ async function main() {
         const e = newRaffle();
         response = await post(port, `/admin/raffle/${e.id}/mark-paid`);
         assert.strictEqual(response.statusCode, 200, JSON.stringify(response.body));
-        assert.strictEqual(status(e.id).claim_status, 'expired');
+        assert.strictEqual(status(e.id).claim_status, 'claimed'); // paid by hand: closed as claimed, not expired
         assert.strictEqual(db.reserveRaffleClaim(e.id).reserved, false);
 
         console.log('✅ Admin payouts and LNURL claims cannot both pay the same prize');
