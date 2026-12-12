@@ -7,7 +7,7 @@
             <!-- POST so the password travels in the body, not the URL.
                  Server sets an HttpOnly signed session cookie and redirects. -->
             <form action="/api/admin/login" method="POST" autocomplete="off">
-                <input type="hidden" name="next" value="${typeof next !== 'undefined' && next ? next : '/admin'}">
+                <input type="hidden" name="next" value="${esc(typeof next !== 'undefined' && next ? next : '/admin')}">
                 <div class="mb-6">
                     <label class="block text-gray-700 font-medium mb-2">Password</label>
                     <input

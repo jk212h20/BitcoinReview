@@ -18,7 +18,7 @@
     <div class="max-w-6xl mx-auto px-4">
         ${typeof error !== 'undefined' && error ? `
         <div class="bg-red-100 text-red-700 p-4 rounded-lg mb-8">
-            ${error}
+            ${esc(error)}
         </div>
         ` : ''}
         
@@ -39,10 +39,10 @@
             const pill = (group, value, label) => `
                 <button
                     type="button"
-                    data-filter-group="${group}"
-                    data-filter-value="${value}"
+                    data-filter-group="${esc(group)}"
+                    data-filter-value="${esc(value)}"
                     class="filter-pill px-3 py-1 rounded-full text-sm border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 transition"
-                >${label}</button>`;
+                >${esc(label)}</button>`;
             return `
             <div class="mb-8 space-y-3">
                 <div>
@@ -64,9 +64,9 @@
 
         <div id="merchant-grid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
             ${merchants.map(m => `
-            <div class="merchant-card bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition" data-location="${m.location || ''}" data-type="${m.type || ''}">
+            <div class="merchant-card bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition" data-location="${esc(m.location || '')}" data-type="${esc(m.type || '')}">
                 <div class="flex items-start justify-between mb-3">
-                    <h3 class="font-bold text-lg">${m.name}</h3>
+                    <h3 class="font-bold text-lg">${esc(m.name)}</h3>
                     <div class="flex gap-1">
                         ${m.lightning ? '<span class="text-yellow-500" title="Lightning">⚡</span>' : ''}
                         ${m.onchain ? '<span class="text-orange-500" title="On-chain">₿</span>' : ''}
@@ -74,31 +74,31 @@
                 </div>
                 
                 <div class="text-sm text-gray-500 mb-3 flex flex-wrap gap-1">
-                    <span class="inline-block bg-gray-100 px-2 py-1 rounded">${m.type}</span>
-                    ${m.location ? '<span class="inline-block bg-blue-100 text-blue-700 px-2 py-1 rounded">🏝 ' + m.location + '</span>' : ''}
+                    <span class="inline-block bg-gray-100 px-2 py-1 rounded">${esc(m.type)}</span>
+                    ${m.location ? '<span class="inline-block bg-blue-100 text-blue-700 px-2 py-1 rounded">🏝 ' + esc(m.location) + '</span>' : ''}
                 </div>
                 
                 ${m.address ? `
                 <p class="text-gray-600 text-sm mb-3">
-                    📍 ${m.address}
+                    📍 ${esc(m.address)}
                 </p>
                 ` : ''}
                 
                 ${m.phone ? `
                 <p class="text-gray-600 text-sm mb-3">
-                    📞 <a href="tel:${m.phone}" class="hover:text-bitcoin">${m.phone}</a>
+                    📞 <a href="tel:${esc(String(m.phone).replace(/[^0-9+*#,;.()\- ]/g, ''))}" class="hover:text-bitcoin">${esc(m.phone)}</a>
                 </p>
                 ` : ''}
                 
                 ${m.website ? `
                 <p class="text-sm mb-3">
-                    🌐 <a href="${m.website}" target="_blank" class="text-bitcoin hover:underline">Website</a>
+                    🌐 <a href="${attrUrl(m.website) || '#'}" target="_blank" rel="noopener noreferrer nofollow ugc" class="text-bitcoin hover:underline">Website</a>
                 </p>
                 ` : ''}
                 
                 ${m.openingHours ? `
                 <p class="text-gray-500 text-xs">
-                    🕐 ${m.openingHours}
+                    🕐 ${esc(m.openingHours)}
                 </p>
                 ` : ''}
                 

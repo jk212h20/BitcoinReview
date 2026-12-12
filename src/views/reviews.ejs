@@ -10,7 +10,7 @@
 
     ${typeof error !== 'undefined' && error ? `
     <div class="bg-red-50 border border-red-300 rounded-lg p-4 mb-6">
-        <p class="text-red-700">${error}</p>
+        <p class="text-red-700">${esc(error)}</p>
     </div>
     ` : ''}
 
@@ -36,7 +36,7 @@
                         <span class="inline-flex items-center gap-1 bg-bitcoin text-white text-xs font-bold px-2 py-1 rounded-full mb-2">
                             ⭐ Featured
                         </span>
-                        <h3 class="font-bold text-gray-900">${review.merchant_name ? review.merchant_name.replace(/</g, '&lt;').replace(/>/g, '&gt;') : 'Roatan Merchant'}</h3>
+                        <h3 class="font-bold text-gray-900">${review.merchant_name ? esc(review.merchant_name) : 'Roatan Merchant'}</h3>
                     </div>
                     <span class="text-xs text-gray-500 mt-1 whitespace-nowrap ml-4">
                         ${new Date(review.submitted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
@@ -44,7 +44,7 @@
                 </div>
                 ${review.review_text ? `
                 <blockquote class="text-gray-700 text-sm italic border-l-4 border-bitcoin pl-3 mb-4">
-                    "${review.review_text.length > 300 ? review.review_text.substring(0, 300).replace(/</g, '&lt;').replace(/>/g, '&gt;') + '…' : review.review_text.replace(/</g, '&lt;').replace(/>/g, '&gt;')}"
+                    "${esc(review.review_text.length > 300 ? review.review_text.substring(0, 300) + '…' : review.review_text)}"
                 </blockquote>
                 ` : ''}
                 ${review.tried_bitcoin && review.merchant_accepted ? `
@@ -54,7 +54,7 @@
                     </span>
                 </div>
                 ` : ''}
-                <a href="${review.review_link}" target="_blank" rel="noopener noreferrer"
+                <a href="${attrUrl(review.review_link) || '#'}" target="_blank" rel="noopener noreferrer nofollow ugc"
                    class="inline-flex items-center gap-1 text-sm font-semibold text-bitcoin hover:text-bitcoin-dark transition">
                     <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M11 3a1 1 0 100 2h2.586l-6.293 6.293a1 1 0 101.414 1.414L15 6.414V9a1 1 0 102 0V4a1 1 0 00-1-1h-5z"/><path d="M5 5a2 2 0 00-2 2v8a2 2 0 002 2h8a2 2 0 002-2v-3a1 1 0 10-2 0v3H5V7h3a1 1 0 000-2H5z"/></svg>
                     Read on Google Maps
@@ -75,7 +75,7 @@
                 <div class="flex items-start justify-between mb-2">
                     <div class="flex-1 min-w-0">
                         <h3 class="font-semibold text-gray-900 truncate">
-                            ${review.merchant_name ? review.merchant_name.replace(/</g, '&lt;').replace(/>/g, '&gt;') : '<span class="text-gray-400 italic">Roatan merchant</span>'}
+                            ${review.merchant_name ? esc(review.merchant_name) : '<span class="text-gray-400 italic">Roatan merchant</span>'}
                         </h3>
                     </div>
                     <span class="text-xs text-gray-400 ml-4 whitespace-nowrap mt-0.5">
@@ -84,7 +84,7 @@
                 </div>
                 ${review.review_text ? `
                 <p class="text-gray-600 text-sm mb-3 line-clamp-3 italic">
-                    "${review.review_text.length > 200 ? review.review_text.substring(0, 200).replace(/</g, '&lt;').replace(/>/g, '&gt;') + '…' : review.review_text.replace(/</g, '&lt;').replace(/>/g, '&gt;')}"
+                    "${esc(review.review_text.length > 200 ? review.review_text.substring(0, 200) + '…' : review.review_text)}"
                 </p>
                 ` : ''}
                 ${review.tried_bitcoin && review.merchant_accepted ? `
@@ -94,7 +94,7 @@
                     </span>
                 </div>
                 ` : ''}
-                <a href="${review.review_link}" target="_blank" rel="noopener noreferrer"
+                <a href="${attrUrl(review.review_link) || '#'}" target="_blank" rel="noopener noreferrer nofollow ugc"
                    class="inline-flex items-center gap-1 text-sm font-medium text-bitcoin hover:text-bitcoin-dark transition">
                     <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M11 3a1 1 0 100 2h2.586l-6.293 6.293a1 1 0 101.414 1.414L15 6.414V9a1 1 0 102 0V4a1 1 0 00-1-1h-5z"/><path d="M5 5a2 2 0 00-2 2v8a2 2 0 002 2h8a2 2 0 002-2v-3a1 1 0 10-2 0v3H5V7h3a1 1 0 000-2H5z"/></svg>
                     View on Google Maps

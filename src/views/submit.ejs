@@ -1,5 +1,5 @@
 <%
-var merchantsJson = JSON.stringify(typeof merchants !== 'undefined' ? merchants : []);
+var merchantsJson = jsonForScript(typeof merchants !== 'undefined' ? merchants : []);
 var raffleBlock = typeof raffleInfo !== 'undefined' && raffleInfo ? raffleInfo.nextRaffleBlock.toLocaleString() : null;
 var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.blocksUntilNext ? (raffleInfo.timeEstimate + ' away') : null;
 %>
