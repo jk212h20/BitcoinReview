@@ -98,6 +98,9 @@ app.use('/api/register', registrationLimiter);
 // SEO helper for the shared <head> partial (src/views/seo-head.ejs)
 app.locals.seo = require('./services/seo');
 
+// Escaping helpers (esc, safeUrl, attrUrl, jsonForScript) for every view
+Object.assign(app.locals, require('./services/html-escape').locals);
+
 // Inject default location + allLocations into res.locals for all page renders
 const defaultLocation = locations.find(l => l.isDefault) || locations[0];
 app.use((req, res, next) => {
