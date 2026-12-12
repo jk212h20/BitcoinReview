@@ -9,7 +9,7 @@
     "start": "node --no-deprecation src/index.js",
     "dev": "node --watch src/index.js",
     "db:init": "node src/scripts/init-db.js",
-    "test": "node src/tests/raffle.test.js && node src/tests/real-raffle.test.js && node src/tests/raffle-autodraw.test.js && node src/tests/raffle-duplicate.test.js && node src/tests/lnurl-claim-lock.test.js && node src/tests/lnurl-claim-stale.test.js && node src/tests/admin-payout-exclusive.test.js && node src/tests/lnurl-claim-api.test.js && node src/tests/lightning-payment-safety.test.js && node src/tests/qr-deeplink.test.js && node src/tests/seo.test.js && node src/tests/deposit-credit.test.js && node src/tests/xss.test.js && node src/tests/identity.test.js && node src/tests/claim-page.test.js"
+    "test": "node src/tests/raffle.test.js && node src/tests/real-raffle.test.js && node src/tests/raffle-autodraw.test.js && node src/tests/raffle-duplicate.test.js && node src/tests/lnurl-claim-lock.test.js && node src/tests/lnurl-claim-stale.test.js && node src/tests/admin-payout-exclusive.test.js && node src/tests/lnurl-claim-api.test.js && node src/tests/lightning-payment-safety.test.js && node src/tests/qr-deeplink.test.js && node src/tests/seo.test.js && node src/tests/startup-resilience.test.js && node src/tests/deposit-credit.test.js && node src/tests/xss.test.js && node src/tests/identity.test.js && node src/tests/claim-page.test.js"
   },
   "keywords": [
     "bitcoin",
@@ -21,15 +21,12 @@
   "license": "MIT",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.14.1",
-    "@sparticuz/chromium": "^143.0.4",
     "bech32": "^2.0.0",
     "compression": "^1.8.1",
     "dotenv": "^16.4.1",
     "ejs": "^3.1.9",
     "express": "^4.18.2",
     "express-rate-limit": "^7.1.5",
-    "puppeteer": "^24.37.2",
-    "puppeteer-core": "^24.37.2",
     "resend": "^6.9.1",
     "sql.js": "^1.10.2",
     "tailwindcss": "^3.4.19",

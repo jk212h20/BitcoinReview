@@ -20,7 +20,7 @@ The human-facing overview lives in [README.md](README.md). This file is for peop
 | --- | --- |
 | `src/index.js` | App entry: middleware, routes, and the 5-minute watcher (`checkRaffleEvents()`) |
 | `src/routes/` | `pages.js` (HTML pages), `api.js` (JSON API), `admin.js` (admin panel and actions), `location.js` (per-location mini-sites) |
-| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js`, `database.js`, `email.js`, `telegram.js`, `price.js`, `anthropic.js`, `scraper.js`, `auth.js` |
+| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js`, `database.js`, `email.js`, `telegram.js`, `price.js`, `anthropic.js`, `auth.js` |
 | `src/views/` | EJS templates. `layout.ejs` holds the shared head, header, footer and the Open Graph tags |
 | `src/tests/` | Plain Node test files, run by `npm test` |
 | `public/` | Static files: built CSS, fonts, images (`public/images/rr-*.webp` is the parrot artwork) |

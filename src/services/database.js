@@ -690,6 +690,11 @@ function getAllRaffles() {
     `);
 }
 
+function getRaffleCount() {
+    const result = queryOne(`SELECT COUNT(*) as count FROM raffles`);
+    return result ? result.count : 0;
+}
+
 function getMostRecentlyReviewedMerchant() {
     return queryOne(`
         SELECT merchant_name, review_link, submitted_at
@@ -1108,6 +1113,7 @@ module.exports = {
     setRaffleWinnerEmailStatus,
     getUnpaidRaffles,
     getAllRaffles,
+    getRaffleCount,
     deleteRaffle,
     getMostRecentlyReviewedMerchant,
     getMostRecentlyReviewedMerchantByLocation,

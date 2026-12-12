@@ -380,28 +380,11 @@ async function startServer() {
     email.initializeEmail();
     anthropic.initializeAnthropic();
     
-    // Pre-warm the raffle info cache BEFORE accepting requests
-    try {
-        await bitcoin.warmCache();
-        const info = await bitcoin.getRaffleInfo();
-        console.log(`⛏️  Block height: ${info.currentHeight} | Next raffle: ${info.nextRaffleBlock}`);
-    } catch (err) {
-        console.warn('⚠️  Failed to pre-warm raffle cache:', err.message);
-    }
-    
     // Pre-warm deposit address cache + start real-time LND subscriptions
     // Non-blocking: don't let LND issues prevent server from starting
     lightning.warmDepositCache().catch(err => {
         console.warn('⚠️  Failed to warm deposit cache:', err.message);
     });
-    
-    // Pre-warm BTCMap merchant cache so /submit and /merchants load instantly
-    try {
-        const merchants = await btcmap.getMerchantList();
-        console.log(`🗺️  BTCMap cache warmed: ${merchants.length} merchants`);
-    } catch (err) {
-        console.warn('⚠️  Failed to warm BTCMap cache:', err.message);
-    }
     
     // Fast poll for deposits every 60s (fallback for subscription streams)
     // Also refreshes deposit info cache (invoice expiry) every 5 min in background
@@ -434,12 +417,43 @@ async function startServer() {
     // Run raffle watcher once on startup too (catches up if server was down)
     setTimeout(async () => {
         try { await checkRaffleEvents(); } catch (e) { console.warn('Startup raffle check error:', e.message); }
-    }, 15 * 1000); // 15s after startup (after cache is warm)
+    }, 15 * 1000); // 15s after startup (caches warm in the background by then)
     
+    // Start accepting requests now (Railway's healthcheck hits /api/health).
+    // Remote cache warm-ups below must never delay this.
     app.listen(PORT, () => {
         console.log(`✅ Server running on http://localhost:${PORT}`);
         console.log(`📊 Admin dashboard: http://localhost:${PORT}/admin`);
     });
+
+    warmRemoteCaches();
+}
+
+/**
+ * Pre-warm caches that depend on external APIs. Runs in the background after
+ * the server is listening; every failure is caught and logged. Until a cache
+ * is warm, requests simply fetch on demand (all upstream calls have timeouts).
+ */
+function warmRemoteCaches() {
+    (async () => {
+        try {
+            await bitcoin.warmCache();
+            const info = await bitcoin.getRaffleInfo();
+            console.log(`⛏️  Block height: ${info.currentHeight} | Next raffle: ${info.nextRaffleBlock}`);
+        } catch (err) {
+            console.warn('⚠️  Failed to pre-warm raffle cache:', err.message);
+        }
+    })().catch(() => {});
+
+    // BTCMap merchant cache so /submit and /merchants load instantly
+    (async () => {
+        try {
+            const merchants = await btcmap.getMerchantList();
+            console.log(`🗺️  BTCMap cache warmed: ${merchants.length} merchants`);
+        } catch (err) {
+            console.warn('⚠️  Failed to warm BTCMap cache:', err.message);
+        }
+    })().catch(() => {});
 }
 
 /**

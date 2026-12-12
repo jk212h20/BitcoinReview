@@ -50,7 +50,7 @@ router.get('/', async (req, res) => {
         const userCount = db.getUserCount();
         const ticketCount = db.countValidTicketsForBlock(raffleInfo.nextRaffleBlock);
         const latestRaffle = db.getLatestRaffle();
-        const allRaffles = db.getAllRaffles();
+        const totalRaffles = db.getRaffleCount();
         
         // Use cached deposit info (instant, no LND API call)
         const depositInfo = lightning.getDepositInfoCached();
@@ -65,7 +65,7 @@ router.get('/', async (req, res) => {
             userCount,
             ticketCount,
             latestRaffle,
-            totalRaffles: allRaffles.length,
+            totalRaffles,
             recentlyReviewedMerchant,
             sponsors,
             drawEstimateIso: raffleInfo ? new Date(Date.now() + raffleInfo.blocksUntilNext * 10 * 60 * 1000).toISOString() : null,
