@@ -5,10 +5,14 @@
  *   - Password storage: scrypt-hashed in the settings table (`admin_password_hash`),
  *     with fallback to the ADMIN_PASSWORD env var if no hash is stored yet
  *     (so the first deploy still has a usable login).
- *   - Session: a signed HttpOnly cookie (HMAC-SHA256) containing a 30-day
- *     expiry timestamp. No server-side session store needed.
- *   - Back-compat: existing code paths that pass a raw password (body/header/query)
- *     still work via `verifyPassword`.
+ *   - Session: a signed HttpOnly cookie (HMAC-SHA256) containing a 7-day
+ *     sliding expiry and a session epoch. No server-side session store: changing
+ *     the password bumps the epoch, which ends every existing session.
+ *   - Programmatic access: a raw password in the X-Admin-Password header or the
+ *     request body still works. A password in the URL does not (it ends up in
+ *     logs, history and Referer headers).
+ *   - Cookie-authenticated requests that change state must come from this site
+ *     (Sec-Fetch-Site / Origin / Referer), see requestIsSameOrigin.
  *
  * Why scrypt over bcrypt: it's in Node's stdlib, so no new dependency is needed,
  * and it's memory-hard → resists GPU cracking similarly to argon2/bcrypt.
@@ -17,7 +21,9 @@
 const crypto = require('crypto');
 
 const COOKIE_NAME = 'admin_session';
-const COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days, sliding
+const EPOCH_SETTING = 'admin_session_epoch';
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SCRYPT_N = 16384;   // CPU/memory cost
 const SCRYPT_KEYLEN = 64; // output bytes
 const SCRYPT_SALT_BYTES = 16;
@@ -132,16 +138,35 @@ function verifyToken(token) {
     // Payload: base64(JSON)
     try {
         const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-        if (typeof decoded.exp === 'number' && decoded.exp > Date.now()) {
+        if (typeof decoded.exp === 'number' && decoded.exp > Date.now() && (decoded.ep || '') === currentEpoch()) {
             return decoded;
         }
         return null;
     } catch (e) { return null; }
 }
 
-/** Build a fresh signed session token with a 30-day exp */
+/**
+ * Session epoch: a random value stored in settings. Every token carries the
+ * epoch it was issued under; changing it (revokeAllSessions) ends all sessions.
+ * Tokens issued before epochs existed carry none and match an unset epoch.
+ */
+function currentEpoch() {
+    try {
+        const database = require('./database');
+        return (database.getSetting && database.getSetting(EPOCH_SETTING)) || '';
+    } catch (e) {
+        return '';
+    }
+}
+
+/** End every admin session, including the caller's (re-issue their cookie after). */
+function revokeAllSessions(db) {
+    db.setSetting(EPOCH_SETTING, crypto.randomBytes(16).toString('hex'));
+}
+
+/** Build a fresh signed session token with a 7-day exp */
 function createSessionToken() {
-    const payload = { sub: 'admin', exp: Date.now() + COOKIE_MAX_AGE_MS };
+    const payload = { sub: 'admin', exp: Date.now() + COOKIE_MAX_AGE_MS, ep: currentEpoch() };
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
     return signToken(encoded);
 }
@@ -195,29 +220,60 @@ function hasValidSession(req) {
 }
 
 /**
+ * Is a state-changing request coming from this site? Browsers attach
+ * Sec-Fetch-Site (which page script cannot forge) to every request; Origin or
+ * Referer is the fallback for older ones. A request with none of them is
+ * refused: every browser form or fetch sends at least one.
+ */
+function requestIsSameOrigin(req) {
+    const headers = req.headers || {};
+    const site = headers['sec-fetch-site'];
+    if (site) return site === 'same-origin' || site === 'none';
+    const source = headers.origin || headers.referer;
+    if (!source) return false;
+    const allowed = new Set();
+    for (const value of [headers.host, headers['x-forwarded-host']]) {
+        if (value) allowed.add(String(value).split(',')[0].trim().toLowerCase());
+    }
+    try { allowed.add(new URL(process.env.BASE_URL).host.toLowerCase()); } catch (e) { /* BASE_URL unset */ }
+    try {
+        return allowed.has(new URL(source).host.toLowerCase());
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
  * Unified check used by admin routes:
- *   1. Valid signed session cookie → OK
- *   2. Valid password via header/body/query → OK (refresh cookie if res provided)
+ *   1. Valid signed session cookie → 'session'. For a request that changes
+ *      state (not GET/HEAD/OPTIONS) it must also come from this site; otherwise
+ *      the check fails and req.csrfRejected is set.
+ *   2. Valid password in the X-Admin-Password header or the request body →
+ *      'password'. A custom header or a secret in the body cannot be sent by a
+ *      cross-site form, so no origin check is needed.
  *
- * Returns true/false. Optionally refreshes the session cookie when authed
- * via legacy password path (sliding-window behavior).
+ * Returns 'session', 'password' or false. The session cookie is refreshed
+ * (sliding window) when authenticated.
  */
 function isAuthenticated(req, res, db) {
     if (hasValidSession(req)) {
-        // Sliding refresh: re-issue cookie so the 30 days extends on activity
+        if (!SAFE_METHODS.has(String(req.method || 'GET').toUpperCase()) && !requestIsSameOrigin(req)) {
+            req.csrfRejected = true;
+            return false;
+        }
+        // Sliding refresh: re-issue cookie so the window extends on activity
         if (res && !res.headersSent) {
             try { setSessionCookie(res, req); } catch (e) {}
         }
-        return true;
+        return 'session';
     }
     const pw = (req.headers && req.headers['x-admin-password'])
-        || (req.body && req.body.password)
-        || (req.query && req.query.password);
+        || (req.body && req.body.password);
     if (pw && verifyPassword(pw, db)) {
         if (res && !res.headersSent) {
             try { setSessionCookie(res, req); } catch (e) {}
         }
-        return true;
+        return 'password';
     }
     return false;
 }
@@ -233,5 +289,7 @@ module.exports = {
     setSessionCookie,
     clearSessionCookie,
     hasValidSession,
-    isAuthenticated
+    isAuthenticated,
+    requestIsSameOrigin,
+    revokeAllSessions
 };

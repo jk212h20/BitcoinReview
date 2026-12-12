@@ -170,10 +170,14 @@
         }
 
         try {
-            // Try quick token endpoint first (GET with token)
+            // Try quick token endpoint first (POST with token; a GET only shows a confirmation page)
             if (approveToken) {
-                const url = `${baseUrl}/api/admin/tickets/${ticketId}/quick-${action}?token=${encodeURIComponent(approveToken)}`;
-                const resp = await fetch(url, { method: 'GET' });
+                const url = `${baseUrl}/api/admin/tickets/${ticketId}/quick-${action}`;
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: approveToken })
+                });
                 if (resp.ok) {
                     showResult(action === 'approve', action === 'approve' ? '✅ Approved!' : '❌ Rejected');
                     document.getElementById('actionArea').style.display = 'none';

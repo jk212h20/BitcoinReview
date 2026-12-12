@@ -92,7 +92,7 @@ See `.env.example` for the full set. Production values belong in Railway variabl
 
 ## How a raffle runs
 
-1. A visitor submits a review. It waits for approval. The default is manual review in the admin panel, with a Telegram quick-approve link. An optional AI check helps but does not replace the moderator.
+1. A visitor submits a review. It waits for approval. The default is manual review in the admin panel, with a Telegram quick-approve link (the link opens a confirmation page; only its button decides). An optional AI check helps but does not replace the moderator.
 2. Approved tickets join the raffle for the next difficulty-adjustment block (every 2,016 blocks).
 3. The watcher (`checkRaffleEvents()` in `src/index.js`) runs every 5 minutes. It warns the admin 144 blocks before a draw.
 4. When the adjustment block is mined, the draw runs. The default mode is `auto`. In `manual` mode (setting `raffle_commit_mode`) it only alerts the admin, who runs the draw from the panel.

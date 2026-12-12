@@ -8,6 +8,15 @@
         <a href="/" class="inline-block bg-bitcoin text-white px-6 py-3 rounded-lg font-bold hover:bg-bitcoin-dark transition">
             Go Home
         </a>
+        ` : (typeof confirmToken !== 'undefined' && confirmToken) ? `
+        <div class="text-6xl mb-6">👋</div>
+        <h1 class="text-2xl font-bold mb-4">Leave the Reviews Raffle?</h1>
+        <p class="text-gray-600 mb-8">Press the button to stop receiving emails and be removed from the raffle.</p>
+        <form method="POST" action="/opt-out/${esc(confirmToken)}">
+            <button type="submit" class="inline-block bg-bitcoin text-white px-6 py-3 rounded-lg font-bold hover:bg-bitcoin-dark transition">
+                Yes, remove me
+            </button>
+        </form>
         ` : `
         <div class="text-6xl mb-6">👋</div>
         <h1 class="text-2xl font-bold mb-4">You've Been Removed</h1>

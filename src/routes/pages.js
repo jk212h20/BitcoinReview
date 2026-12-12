@@ -186,7 +186,8 @@ router.get('/merchants', async (req, res) => {
 
 /**
  * GET /opt-out/:token
- * Opt-out page
+ * Shows a confirmation button. It changes nothing: mail scanners and link
+ * previews fetch GET links, and must not remove a person from the raffle.
  */
 router.get('/opt-out/:token', (req, res) => {
     const { token } = req.params;
@@ -207,8 +208,31 @@ router.get('/opt-out/:token', (req, res) => {
         });
     }
     
-    // Deactivate user
-    db.deactivateUser(token);
+    res.render('opt-out', {
+        title: 'Opt Out | Bitcoin Reviews Raffle',
+        confirmToken: token
+    });
+});
+
+/**
+ * POST /opt-out/:token
+ * The person pressed the button: deactivate them.
+ */
+router.post('/opt-out/:token', (req, res) => {
+    const { token } = req.params;
+    
+    const user = db.findUserByOptOutToken(token);
+    
+    if (!user) {
+        return res.status(404).render('opt-out', {
+            title: 'Opt Out | Bitcoin Reviews Raffle',
+            error: 'Invalid or expired opt-out link'
+        });
+    }
+    
+    if (user.is_active) {
+        db.deactivateUser(token);
+    }
     
     res.render('opt-out', {
         title: 'Opt Out | Bitcoin Reviews Raffle',
@@ -356,27 +380,19 @@ router.get('/claim/:token', (req, res) => {
  * Quick-review page for a single ticket (used by Telegram "View" link)
  * Auth sources accepted (in order):
  *   1. Valid admin session cookie (HttpOnly signed)
- *   2. TELEGRAM_APPROVE_TOKEN via ?token= (legacy Telegram links)
- *   3. Raw password via ?password= (back-compat; establishes a cookie session
- *      then redirects to a clean URL without the query string).
+ *   2. TELEGRAM_APPROVE_TOKEN via ?token= (Telegram links)
+ * A password in the URL is not accepted.
  */
 router.get('/admin/review/:id', (req, res) => {
     const { id } = req.params;
-    const password = req.query.password;
     const token = req.query.token;
 
     const hasCookie = auth.hasValidSession(req);
-    const isTokenAuth = !!(process.env.TELEGRAM_APPROVE_TOKEN
-        && (token === process.env.TELEGRAM_APPROVE_TOKEN || password === process.env.TELEGRAM_APPROVE_TOKEN));
-    const isPasswordAuth = !!(password && auth.verifyPassword(password, db));
+    const isTokenAuth = !!(process.env.TELEGRAM_APPROVE_TOKEN && typeof token === 'string'
+        && token.length === process.env.TELEGRAM_APPROVE_TOKEN.length
+        && require('crypto').timingSafeEqual(Buffer.from(token), Buffer.from(process.env.TELEGRAM_APPROVE_TOKEN)));
 
-    // Establish a session on password auth, then redirect to strip the query.
-    if (isPasswordAuth && !hasCookie) {
-        auth.setSessionCookie(res, req);
-        return res.redirect(303, `/admin/review/${encodeURIComponent(id)}`);
-    }
-
-    const isAdmin = hasCookie || isPasswordAuth;
+    const isAdmin = hasCookie;
 
     if (!isAdmin && !isTokenAuth) {
         return res.render('admin-login', {
@@ -396,7 +412,7 @@ router.get('/admin/review/:id', (req, res) => {
         res.render('admin-review', {
             title: `Review #${id} - Admin`,
             ticket,
-            approveToken: isTokenAuth ? (process.env.TELEGRAM_APPROVE_TOKEN || token || '') : '',
+            approveToken: isTokenAuth ? process.env.TELEGRAM_APPROVE_TOKEN : '',
             isAdminAuth: isAdmin,
             baseUrl: process.env.BASE_URL || ''
         });
@@ -410,20 +426,11 @@ router.get('/admin/review/:id', (req, res) => {
  * GET /admin
  * Admin dashboard page.
  *
- * Auth: prefers a valid session cookie. Falls back to ?password= (legacy),
- * and when valid we upgrade to a cookie + redirect to a clean URL so the
- * password never sits in the address bar (or browser history).
+ * Auth: a valid session cookie, otherwise the login form. A password in the
+ * URL is not accepted (it would sit in logs, history and Referer headers).
  */
 router.get('/admin', async (req, res) => {
     const hasCookie = auth.hasValidSession(req);
-    const queryPassword = req.query.password;
-
-    // Legacy: someone landed on /admin?password=... — establish a session and
-    // redirect to a clean URL so the password is stripped.
-    if (!hasCookie && queryPassword && auth.verifyPassword(queryPassword, db)) {
-        auth.setSessionCookie(res, req);
-        return res.redirect(303, '/admin');
-    }
 
     if (!hasCookie) {
         return res.render('admin-login', {
