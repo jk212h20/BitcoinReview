@@ -364,25 +364,10 @@ function findOrCreateUser(email, lnurlAddress, optOutToken) {
     }
     
     if (user) {
-        // Update user with any new info
-        let updated = false;
-        if (email && !user.email) {
-            run(`UPDATE users SET email = ? WHERE id = ?`, [email, user.id]);
-            updated = true;
-        }
-        if (lnurlAddress && !user.lnurl_address) {
-            run(`UPDATE users SET lnurl_address = ? WHERE id = ?`, [lnurlAddress, user.id]);
-            updated = true;
-        }
-        // Also update lnurl if user had one but provided a new one
-        if (lnurlAddress && user.lnurl_address && lnurlAddress !== user.lnurl_address) {
-            run(`UPDATE users SET lnurl_address = ? WHERE id = ?`, [lnurlAddress, user.id]);
-            updated = true;
-        }
-        // Re-fetch if updated
-        if (updated) {
-            user = queryOne(`SELECT * FROM users WHERE id = ?`, [user.id]);
-        }
+        // Public submissions never edit an existing participant. Their email
+        // and payout details are not verified here, so letting a later
+        // submission overwrite them would let anyone who knows an email
+        // redirect that person's prize.
         return { user, created: false };
     }
     

@@ -44,7 +44,7 @@
                         '<div class="grid md:grid-cols-3 gap-4 mb-4">' +
                             '<div>' +
                                 '<div class="text-xs text-gray-500 uppercase tracking-wide">Winner</div>' +
-                                '<div class="font-bold text-gray-800">' + maskedEmail + '</div>' +
+                                '<div class="font-bold text-gray-800">' + esc(maskedEmail) + '</div>' +
                             '</div>' +
                             '<div>' +
                                 '<div class="text-xs text-gray-500 uppercase tracking-wide">Entries</div>' +
@@ -58,13 +58,13 @@
                         '<div class="bg-gray-50 rounded-lg p-3">' +
                             '<div class="text-xs text-gray-500 uppercase tracking-wide mb-1">Verification</div>' +
                             '<div class="font-mono text-xs text-gray-600 break-all mb-1">' +
-                                '<span class="text-gray-400">Hash:</span> ' + r.block_hash +
+                                '<span class="text-gray-400">Hash:</span> ' + esc(r.block_hash) +
                             '</div>' +
                             '<div class="font-mono text-xs text-gray-600">' +
                                 '<span class="text-gray-400">Result:</span> int(hash) mod ' + r.total_tickets + ' = <strong class="text-gray-800">' + r.winning_index + '</strong> &rarr; Entry #' + r.winning_index +
                             '</div>' +
                             '<div class="mt-2">' +
-                                '<a href="https://mempool.space/block/' + r.block_hash + '" target="_blank" class="text-bitcoin text-xs hover:underline">Verify on mempool.space &rarr;</a>' +
+                                '<a href="https://mempool.space/block/' + encodeURIComponent(r.block_hash) + '" target="_blank" class="text-bitcoin text-xs hover:underline">Verify on mempool.space &rarr;</a>' +
                             '</div>' +
                         '</div>' +
                     '</div>' +

@@ -89,12 +89,8 @@
                     <p class="text-gray-600 text-sm mb-6">Open any Lightning wallet and scan this QR code to receive your sats.</p>
                     
                     <div class="inline-block bg-white p-4 rounded-xl border-2 border-gray-200">
-                        <img 
-                            src="https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=<%= encodeURIComponent(lnurlEncoded) %>&bgcolor=ffffff&color=000000&margin=10"
-                            alt="LNURL-withdraw QR code"
-                            class="w-[280px] h-[280px]"
-                            loading="eager"
-                        >
+                        <!-- QR is generated in the browser (vendored qrcode.min.js); the LNURL never leaves this page -->
+                        <div id="claim-qr" role="img" aria-label="LNURL-withdraw QR code" class="mx-auto bg-white" style="width:280px;height:280px;"></div>
                     </div>
 
                     <!-- Copy LNURL button -->
@@ -156,7 +152,32 @@
         <% } %>
     </main>
 
+    <script src="/vendor/qrcode.min.js" defer></script>
     <script>
+    // Render the LNURL QR locally as inline SVG (no third-party request).
+    function renderClaimQR() {
+        var el = document.getElementById('claim-qr');
+        var input = document.getElementById('lnurl-value');
+        if (!el || !input || typeof qrcode === 'undefined' || el.firstChild) return;
+        try {
+            var qr = qrcode(0, 'L');
+            qr.addData(input.value.toUpperCase());
+            qr.make();
+            el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+            var svg = el.querySelector('svg');
+            if (svg) { svg.setAttribute('width', '280'); svg.setAttribute('height', '280'); }
+        } catch (e) {
+            el.innerHTML = '<div class="text-xs text-red-500 p-4">QR error - use the Copy LNURL button instead</div>';
+        }
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', renderClaimQR);
+    } else {
+        renderClaimQR();
+    }
+    // qrcode.min.js is loaded with defer; re-run if it arrives later.
+    window.addEventListener('load', renderClaimQR);
+
     function copyLnurl() {
         var value = document.getElementById('lnurl-value').value;
         navigator.clipboard.writeText(value).then(function() {
@@ -168,6 +189,9 @@
             prompt('Copy this LNURL:', value);
         });
     }
+
+    // Null-safe: an unknown/invalid claim link renders with raffle === null.
+    var CLAIM_TOKEN = <%- JSON.stringify((typeof raffle !== 'undefined' && raffle && raffle.claim_token) ? String(raffle.claim_token) : '').replace(/</g, '\\u003c') %>;
 
     function claimPage() {
         return {
@@ -193,7 +217,8 @@
 
             async checkStatus() {
                 try {
-                    var response = await fetch('/api/claim/<%= raffle.claim_token %>/status');
+                    if (!CLAIM_TOKEN) return;
+                    var response = await fetch('/api/claim/' + encodeURIComponent(CLAIM_TOKEN) + '/status');
                     if (!response.ok) {
                         // 429 etc — back off silently, will retry next tick.
                         this.consecutiveFailures++;

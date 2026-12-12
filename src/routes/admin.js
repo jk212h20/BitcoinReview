@@ -384,7 +384,7 @@ router.post('/raffle/test', async (req, res) => {
         const baseUrl = process.env.BASE_URL || 'http://localhost:3000';
         const claimLink = `${baseUrl}/claim/${claimToken}`;
 
-        console.log(`🧪 Test raffle claim link: ${claimLink}`);
+        console.log('🧪 Test raffle claim link created');
 
         // Email winner with claim link (if they have email)
         let emailResult = null;
@@ -571,7 +571,7 @@ router.post('/raffle/run', async (req, res) => {
         const baseUrl = process.env.BASE_URL || 'http://localhost:3000';
         const claimLink = `${baseUrl}/claim/${claimToken}`;
         
-        console.log(`🎰 Manual raffle committed! Block #${blockHeight}, claim link: ${claimLink}`);
+        console.log(`🎰 Manual raffle committed! Block #${blockHeight}, claim link created`);
         
         // Notify admin via Telegram
         telegram.notifyRaffleResult(

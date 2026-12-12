@@ -40,6 +40,7 @@ function main() {
     {
       title: 'Reviews Raffle',
       seo: require('../services/seo'),
+      ...require('../services/html-escape').locals,
       onchainAddress: SAMPLE_ADDR,
       lightningInvoice: SAMPLE_BOLT11,
       raffleInfo: {

@@ -304,12 +304,14 @@ router.get('/how-it-works', async (req, res) => {
  * Claim page — winner sees QR code to withdraw prize via LNURL-withdraw
  */
 router.get('/claim/:token', (req, res) => {
+    // The URL is a bearer credential: never cache it, never leak it via Referer.
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     try {
         const { token } = req.params;
         const raffle = db.findRaffleByClaimToken(token);
         
         if (!raffle) {
-            return res.render('claim', {
+            return res.status(404).render('claim', {
                 title: 'Claim Prize - Reviews Raffle',
                 error: 'Invalid or unknown claim link',
                 raffle: null,

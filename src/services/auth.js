@@ -27,10 +27,18 @@ const SCRYPT_SALT_BYTES = 16;
  * to sign session cookies. Rotating ADMIN_PASSWORD automatically invalidates
  * all existing sessions, which is what we want.
  */
+let ephemeralSecret = null;
 function getCookieSigningKey() {
-    const secret = process.env.SESSION_SECRET
-        || process.env.ADMIN_PASSWORD
-        || 'insecure-default-change-me';
+    let secret = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD;
+    if (!secret) {
+        // No configured secret: use a random per-process one instead of a
+        // value anyone can read in the source. Sessions then end on restart.
+        if (!ephemeralSecret) {
+            ephemeralSecret = crypto.randomBytes(32).toString('hex');
+            console.warn('⚠️  SESSION_SECRET and ADMIN_PASSWORD are not set: admin sessions use a temporary key and end on restart. Set SESSION_SECRET.');
+        }
+        secret = ephemeralSecret;
+    }
     return crypto.createHash('sha256').update('admin-session:' + secret).digest();
 }
 
