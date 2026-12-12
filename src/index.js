@@ -554,7 +554,7 @@ async function commitRaffleResult(blockHeight, autoPay) {
         }
 
         console.log(`🎰 Raffle committed! Block #${blockHeight}, hash: ${blockHash.substring(0, 16)}..., winner index: ${winnerIndex}/${tickets.length}, ticket #${winningTicket.id}`);
-        console.log(`🔗 Claim link: ${process.env.BASE_URL || 'http://localhost:3000'}/claim/${claimToken}`);
+        console.log(`🔗 Claim link created (block #${blockHeight})`);
 
         // Notify via Telegram (always — include claim link for admin)
         await telegram.notifyRaffleResult(

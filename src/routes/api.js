@@ -731,7 +731,7 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
         }
 
         try {
-            console.log(`⚡ LNURL-withdraw: paying ${prizeSats} sats for claim ${token.substring(0, 8)}...`);
+            console.log(`⚡ LNURL-withdraw: paying ${prizeSats} sats for raffle #${raffle.id}`);
             const paymentResult = await lightning.payInvoice(pr);
             const paymentHash = paymentResult.payment_hash || '';
             try {
@@ -772,6 +772,7 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
  * Poll endpoint for the claim page to check if prize has been claimed
  */
 router.get('/claim/:token/status', (req, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     try {
         const { token } = req.params;
         const raffle = db.findRaffleByClaimToken(token);

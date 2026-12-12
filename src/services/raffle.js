@@ -284,7 +284,7 @@ async function commitRealRaffle(options = {}) {
     }
 
     console.log(`🎰 Real raffle committed! Block #${blockHeight}, winner ticket #${winningTicket.id}, prize ${prizeSats} sats`);
-    console.log(`🔗 Claim link: ${claimLink}`);
+    console.log(`🔗 Claim link created for raffle #${raffle.id} (block #${blockHeight})`);
 
     return {
         id: raffle.id,
