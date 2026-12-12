@@ -4,19 +4,19 @@
         ${typeof error !== 'undefined' && error ? `
         <div class="text-6xl mb-6">❌</div>
         <h1 class="text-2xl font-bold mb-4 text-red-600">Oops!</h1>
-        <p class="text-gray-600 mb-8">${error}</p>
+        <p class="text-gray-600 mb-8">${esc(error)}</p>
         <a href="/" class="inline-block bg-bitcoin text-white px-6 py-3 rounded-lg font-bold hover:bg-bitcoin-dark transition">
             Go Home
         </a>
         ` : `
         <div class="text-6xl mb-6">👋</div>
         <h1 class="text-2xl font-bold mb-4">You've Been Removed</h1>
-        <p class="text-gray-600 mb-8">${typeof message !== 'undefined' ? message : 'You have been removed from the Reviews Raffle.'}</p>
+        <p class="text-gray-600 mb-8">${typeof message !== 'undefined' ? esc(message) : 'You have been removed from the Reviews Raffle.'}</p>
         <p class="text-gray-500 text-sm mb-8">
-            Changed your mind? You can always register again!
+            Changed your mind? You can join again by submitting a review.
         </p>
-        <a href="/#register" class="inline-block bg-bitcoin text-white px-6 py-3 rounded-lg font-bold hover:bg-bitcoin-dark transition">
-            Register Again
+        <a href="/submit" class="inline-block bg-bitcoin text-white px-6 py-3 rounded-lg font-bold hover:bg-bitcoin-dark transition">
+            Submit a Review
         </a>
         `}
     </div>

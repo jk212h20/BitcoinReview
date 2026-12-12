@@ -5,6 +5,10 @@
 
 const BTCMAP_API = 'https://api.btcmap.org/v2';
 
+// Hard timeout for the (large, about 40 MB) elements download. 90 s because a slow link
+// needs more than 15 s; a timeout leaves the merchant list empty. Override via env for tests.
+const FETCH_TIMEOUT_MS = Number(process.env.BTCMAP_FETCH_TIMEOUT_MS) || 90000;
+
 // Cache for merchants (refresh every hour)
 let merchantCache = null;
 let cacheTimestamp = 0;
@@ -29,7 +33,7 @@ async function fetchAllElements({ forceRefresh = false } = {}) {
     }
 
     inFlightFetch = (async () => {
-        const response = await fetch(`${BTCMAP_API}/elements`);
+        const response = await fetch(`${BTCMAP_API}/elements`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (!response.ok) {
             throw new Error('Failed to fetch merchants from BTCMap');
         }

@@ -24,6 +24,7 @@ const raffleService = require('./services/raffle');
 const apiRoutes = require('./routes/api');
 const adminRoutes = require('./routes/admin');
 const pageRoutes = require('./routes/pages');
+const telegramLink = require('./services/telegram-link');
 const locationRoutes = require('./routes/location');
 const allLocationConfigs = require('../locations.config');
 const locations = allLocationConfigs.filter(loc => loc.enabled !== false);
@@ -95,11 +96,18 @@ const registrationLimiter = rateLimit({
 app.use('/api', apiLimiter);
 app.use('/api/register', registrationLimiter);
 
+// SEO helper for the shared <head> partial (src/views/seo-head.ejs)
+app.locals.seo = require('./services/seo');
+
+// Escaping helpers (esc, safeUrl, attrUrl, jsonForScript) for every view
+Object.assign(app.locals, require('./services/html-escape').locals);
+
 // Inject default location + allLocations into res.locals for all page renders
 const defaultLocation = locations.find(l => l.isDefault) || locations[0];
 app.use((req, res, next) => {
     res.locals.location = res.locals.location || defaultLocation;
     res.locals.allLocations = locations;
+    res.locals.canonicalPath = req.path;
 
     // Public contact info (admin-configurable via /admin settings panel)
     try {
@@ -162,8 +170,15 @@ app.use('/', locationRoutes);  // /:slug/* location mini-sites (before pageRoute
 app.use('/', pageRoutes);      // / root pages (default location)
 
 // Telegram webhook — handles bot messages and invite link flow
+if (!process.env.TELEGRAM_WEBHOOK_SECRET) {
+    console.warn('⚠️  TELEGRAM_WEBHOOK_SECRET is not set: /telegram/webhook accepts unsigned updates. Register the webhook with secret_token and set this variable.');
+}
 app.post('/telegram/webhook', express.json(), async (req, res) => {
-    res.sendStatus(200); // Always ack immediately
+    // Telegram sends the secret chosen at setWebhook (secret_token) in this header.
+    if (!telegramLink.verifyWebhookSecret(req.get('X-Telegram-Bot-Api-Secret-Token'), process.env.TELEGRAM_WEBHOOK_SECRET)) {
+        return res.sendStatus(401);
+    }
+    res.sendStatus(200); // Ack immediately once the sender is verified
     try {
         const update = req.body;
 
@@ -231,7 +246,7 @@ app.post('/telegram/webhook', express.json(), async (req, res) => {
                         // Check if already linked
                         if (user.telegram_chat_id === chatId) {
                             await telegram.sendMessage(chatId,
-                                `✅ <b>Already connected${firstName ? ', ' + firstName : ''}!</b>\n\nYour Telegram is linked to <code>${linkEmail}</code>.\n\nYou'll receive raffle win notifications here. 🎉`
+                                `✅ <b>Already connected${firstName ? ', ' + firstName : ''}!</b>\n\nYour Telegram is linked to <code>${telegramLink.escapeHtml(linkEmail)}</code>.\n\nYou'll receive raffle win notifications here. 🎉`
                             );
                         } else {
                             // Save the chat ID to the user record
@@ -242,7 +257,7 @@ app.post('/telegram/webhook', express.json(), async (req, res) => {
                             db.setSetting('telegram_link_pins', JSON.stringify(pending));
                             
                             await telegram.sendMessage(chatId,
-                                `✅ <b>Telegram connected${firstName ? ', ' + firstName : ''}!</b>\n\n📧 Linked to: <code>${linkEmail}</code>\n\nIf you win a raffle, you'll get a notification right here with your claim link! 🎰⚡\n\nYou can close this chat and go back to the review form.`
+                                `✅ <b>Telegram connected${firstName ? ', ' + firstName : ''}!</b>\n\n📧 Linked to: <code>${telegramLink.escapeHtml(linkEmail)}</code>\n\nIf you win a raffle, you'll get a notification right here with your claim link! 🎰⚡\n\nYou can close this chat and go back to the review form.`
                             );
                             
                             console.log(`📱 Telegram linked: ${linkEmail} → chat ${chatId}`);
@@ -252,7 +267,7 @@ app.post('/telegram/webhook', express.json(), async (req, res) => {
                         // But we can still store the link for when they do
                         // For now, just tell them to submit first
                         await telegram.sendMessage(chatId,
-                            `⚠️ No account found for <code>${linkEmail}</code>.\n\nPlease submit your review first, then connect Telegram.`
+                            `⚠️ No account found for <code>${telegramLink.escapeHtml(linkEmail)}</code>.\n\nPlease submit your review first, then connect Telegram.`
                         );
                     }
                 } else {
@@ -352,7 +367,8 @@ app.use((req, res) => {
     }
     
     res.status(404).render('404', {
-        title: 'Not Found - Reviews Raffle'
+        title: 'Page Not Found | Bitcoin Reviews Raffle',
+        noindex: true
     });
 });
 
@@ -364,28 +380,11 @@ async function startServer() {
     email.initializeEmail();
     anthropic.initializeAnthropic();
     
-    // Pre-warm the raffle info cache BEFORE accepting requests
-    try {
-        await bitcoin.warmCache();
-        const info = await bitcoin.getRaffleInfo();
-        console.log(`⛏️  Block height: ${info.currentHeight} | Next raffle: ${info.nextRaffleBlock}`);
-    } catch (err) {
-        console.warn('⚠️  Failed to pre-warm raffle cache:', err.message);
-    }
-    
     // Pre-warm deposit address cache + start real-time LND subscriptions
     // Non-blocking: don't let LND issues prevent server from starting
     lightning.warmDepositCache().catch(err => {
         console.warn('⚠️  Failed to warm deposit cache:', err.message);
     });
-    
-    // Pre-warm BTCMap merchant cache so /submit and /merchants load instantly
-    try {
-        const merchants = await btcmap.getMerchantList();
-        console.log(`🗺️  BTCMap cache warmed: ${merchants.length} merchants`);
-    } catch (err) {
-        console.warn('⚠️  Failed to warm BTCMap cache:', err.message);
-    }
     
     // Fast poll for deposits every 60s (fallback for subscription streams)
     // Also refreshes deposit info cache (invoice expiry) every 5 min in background
@@ -418,12 +417,43 @@ async function startServer() {
     // Run raffle watcher once on startup too (catches up if server was down)
     setTimeout(async () => {
         try { await checkRaffleEvents(); } catch (e) { console.warn('Startup raffle check error:', e.message); }
-    }, 15 * 1000); // 15s after startup (after cache is warm)
+    }, 15 * 1000); // 15s after startup (caches warm in the background by then)
     
+    // Start accepting requests now (Railway's healthcheck hits /api/health).
+    // Remote cache warm-ups below must never delay this.
     app.listen(PORT, () => {
         console.log(`✅ Server running on http://localhost:${PORT}`);
         console.log(`📊 Admin dashboard: http://localhost:${PORT}/admin`);
     });
+
+    warmRemoteCaches();
+}
+
+/**
+ * Pre-warm caches that depend on external APIs. Runs in the background after
+ * the server is listening; every failure is caught and logged. Until a cache
+ * is warm, requests simply fetch on demand (all upstream calls have timeouts).
+ */
+function warmRemoteCaches() {
+    (async () => {
+        try {
+            await bitcoin.warmCache();
+            const info = await bitcoin.getRaffleInfo();
+            console.log(`⛏️  Block height: ${info.currentHeight} | Next raffle: ${info.nextRaffleBlock}`);
+        } catch (err) {
+            console.warn('⚠️  Failed to pre-warm raffle cache:', err.message);
+        }
+    })().catch(() => {});
+
+    // BTCMap merchant cache so /submit and /merchants load instantly
+    (async () => {
+        try {
+            const merchants = await btcmap.getMerchantList();
+            console.log(`🗺️  BTCMap cache warmed: ${merchants.length} merchants`);
+        } catch (err) {
+            console.warn('⚠️  Failed to warm BTCMap cache:', err.message);
+        }
+    })().catch(() => {});
 }
 
 /**
@@ -549,7 +579,7 @@ async function commitRaffleResult(blockHeight, autoPay) {
         }
 
         console.log(`🎰 Raffle committed! Block #${blockHeight}, hash: ${blockHash.substring(0, 16)}..., winner index: ${winnerIndex}/${tickets.length}, ticket #${winningTicket.id}`);
-        console.log(`🔗 Claim link: ${process.env.BASE_URL || 'http://localhost:3000'}/claim/${claimToken}`);
+        console.log(`🔗 Claim link created (block #${blockHeight})`);
 
         // Notify via Telegram (always — include claim link for admin)
         await telegram.notifyRaffleResult(
