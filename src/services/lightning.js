@@ -9,6 +9,7 @@
 
 const db = require('./database');
 const nwc = require('./lightning-nwc');
+const safeFetch = require('./safe-fetch');
 
 const LND_REST_URL = process.env.LND_REST_URL;
 const LND_MACAROON = process.env.LND_MACAROON;
@@ -271,20 +272,29 @@ async function checkBip353(user, domain) {
  * a helpful error message for Bolt12-only addresses (e.g., @phoenixwallet.me)
  */
 async function resolveLightningAddress(address) {
-    if (!address || !address.includes('@')) {
+    // Strict shape: the domain goes into a URL, so it must be a plain host name
+    // (no port, path, credentials or IP literal).
+    const match = /^([a-z0-9._+-]{1,64})@((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/i.exec(String(address || '').trim());
+    if (!match) {
         throw new Error('Invalid Lightning Address format. Expected user@domain.com');
     }
-
-    const [user, domain] = address.split('@');
-    const url = `https://${domain}/.well-known/lnurlp/${user}`;
+    const user = match[1];
+    const domain = match[2].toLowerCase();
+    const url = `https://${domain}/.well-known/lnurlp/${encodeURIComponent(user)}`;
 
     console.log(`Resolving Lightning Address: ${address} -> ${url}`);
 
-    let response;
+    let data;
     try {
-        response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        data = await safeFetch.safeGetJson(url);
     } catch (fetchErr) {
-        // LNURL resolution failed — check if this is a BIP-353/Bolt12 address
+        if (fetchErr.code === 'UNSAFE_URL') {
+            throw new Error(`Refused to contact ${domain} for Lightning Address resolution: ${fetchErr.message}`);
+        }
+        if (fetchErr.status) {
+            throw new Error(`Failed to resolve Lightning Address ${address}: ${fetchErr.status}`);
+        }
+        // LNURL resolution failed: check if this is a BIP-353/Bolt12 address
         const bip353 = await checkBip353(user, domain);
         if (bip353) {
             throw new Error(
@@ -296,11 +306,6 @@ async function resolveLightningAddress(address) {
         }
         throw new Error(`Failed to connect to ${domain} for Lightning Address resolution: ${fetchErr.message}`);
     }
-    if (!response.ok) {
-        throw new Error(`Failed to resolve Lightning Address ${address}: ${response.status}`);
-    }
-
-    const data = await response.json();
 
     if (data.status === 'ERROR') {
         throw new Error(`Lightning Address error: ${data.reason}`);
@@ -308,6 +313,10 @@ async function resolveLightningAddress(address) {
 
     if (data.tag !== 'payRequest') {
         throw new Error(`Unexpected LNURL tag: ${data.tag}`);
+    }
+
+    if (typeof data.callback !== 'string') {
+        throw new Error('Lightning Address response has no callback');
     }
 
     return {
@@ -325,25 +334,29 @@ async function resolveLightningAddress(address) {
  */
 async function requestInvoice(callback, amountSats, comment = '') {
     const amountMsats = amountSats * 1000;
-    let url = `${callback}${callback.includes('?') ? '&' : '?'}amount=${amountMsats}`;
-    
-    if (comment) {
-        url += `&comment=${encodeURIComponent(comment)}`;
-    }
-
-    console.log(`Requesting invoice for ${amountSats} sats from ${url}`);
-
-    let response;
+    let callbackUrl;
     try {
-        response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        callbackUrl = safeFetch.validateUrl(callback);
+    } catch (error) {
+        throw new Error(`Refused LNURL callback: ${error.message}`);
+    }
+    callbackUrl.searchParams.set('amount', String(amountMsats));
+    if (comment) {
+        callbackUrl.searchParams.set('comment', comment);
+    }
+    const url = callbackUrl.href;
+
+    console.log(`Requesting invoice for ${amountSats} sats from ${callbackUrl.hostname}`);
+
+    let data;
+    try {
+        data = await safeFetch.safeGetJson(url);
     } catch (fetchErr) {
+        if (fetchErr.status) {
+            throw new Error(`Failed to request invoice: ${fetchErr.status}`);
+        }
         throw new Error(`Failed to connect to LNURL callback for invoice request: ${fetchErr.message}`);
     }
-    if (!response.ok) {
-        throw new Error(`Failed to request invoice: ${response.status}`);
-    }
-
-    const data = await response.json();
 
     if (data.status === 'ERROR') {
         throw new Error(`Invoice request error: ${data.reason}`);
@@ -354,6 +367,30 @@ async function requestInvoice(callback, amountSats, comment = '') {
         routes: data.routes,
         successAction: data.successAction
     };
+}
+
+/**
+ * Refuse an invoice that does not ask for exactly the amount we requested.
+ * The invoice comes from a third party; without this check a malicious
+ * address service could return a larger one that still fits the site budget.
+ * Throws before any payment is attempted.
+ */
+async function assertInvoiceMatches(payReq, amountSats) {
+    if (typeof payReq !== 'string' || !payReq) {
+        throw new Error('LNURL service did not return an invoice');
+    }
+    const decoded = await decodePayReq(payReq);
+    const askedMsat = decoded.num_msat !== undefined && decoded.num_msat !== null && decoded.num_msat !== ''
+        ? BigInt(decoded.num_msat)
+        : BigInt(parseInt(decoded.num_satoshis || '0', 10) || 0) * 1000n;
+    if (askedMsat !== BigInt(amountSats) * 1000n) {
+        throw new Error(`LNURL service returned an invoice for ${askedMsat} msat instead of ${BigInt(amountSats) * 1000n} msat`);
+    }
+    const issuedAt = Number(decoded.timestamp || 0);
+    const lifetime = Number(decoded.expiry || 0);
+    if (issuedAt && lifetime && Date.now() / 1000 > issuedAt + lifetime - 30) {
+        throw new Error('LNURL service returned an invoice that is already expired');
+    }
 }
 
 /**
@@ -389,6 +426,7 @@ async function payLightningAddress(address, amountSats, comment = '') {
 
         // Step 2: Request invoice
         invoiceData = await requestInvoice(lnurlData.callback, amountSats, comment);
+        await assertInvoiceMatches(invoiceData.pr, amountSats);
         console.log(`📄 Got invoice: ${invoiceData.pr.substring(0, 40)}...`);
     } catch (error) {
         if (!error.paymentOutcome) error.paymentOutcome = 'not_sent';
@@ -1087,6 +1125,7 @@ module.exports = {
     payInvoice,
     resolveLightningAddress,
     requestInvoice,
+    assertInvoiceMatches,
     payLightningAddress,
     isConfigured,
     getSiteAvailableSats,
