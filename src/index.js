@@ -24,6 +24,7 @@ const raffleService = require('./services/raffle');
 const apiRoutes = require('./routes/api');
 const adminRoutes = require('./routes/admin');
 const pageRoutes = require('./routes/pages');
+const telegramLink = require('./services/telegram-link');
 const locationRoutes = require('./routes/location');
 const allLocationConfigs = require('../locations.config');
 const locations = allLocationConfigs.filter(loc => loc.enabled !== false);
@@ -166,8 +167,15 @@ app.use('/', locationRoutes);  // /:slug/* location mini-sites (before pageRoute
 app.use('/', pageRoutes);      // / root pages (default location)
 
 // Telegram webhook — handles bot messages and invite link flow
+if (!process.env.TELEGRAM_WEBHOOK_SECRET) {
+    console.warn('⚠️  TELEGRAM_WEBHOOK_SECRET is not set: /telegram/webhook accepts unsigned updates. Register the webhook with secret_token and set this variable.');
+}
 app.post('/telegram/webhook', express.json(), async (req, res) => {
-    res.sendStatus(200); // Always ack immediately
+    // Telegram sends the secret chosen at setWebhook (secret_token) in this header.
+    if (!telegramLink.verifyWebhookSecret(req.get('X-Telegram-Bot-Api-Secret-Token'), process.env.TELEGRAM_WEBHOOK_SECRET)) {
+        return res.sendStatus(401);
+    }
+    res.sendStatus(200); // Ack immediately once the sender is verified
     try {
         const update = req.body;
 
@@ -235,7 +243,7 @@ app.post('/telegram/webhook', express.json(), async (req, res) => {
                         // Check if already linked
                         if (user.telegram_chat_id === chatId) {
                             await telegram.sendMessage(chatId,
-                                `✅ <b>Already connected${firstName ? ', ' + firstName : ''}!</b>\n\nYour Telegram is linked to <code>${linkEmail}</code>.\n\nYou'll receive raffle win notifications here. 🎉`
+                                `✅ <b>Already connected${firstName ? ', ' + firstName : ''}!</b>\n\nYour Telegram is linked to <code>${telegramLink.escapeHtml(linkEmail)}</code>.\n\nYou'll receive raffle win notifications here. 🎉`
                             );
                         } else {
                             // Save the chat ID to the user record
@@ -246,7 +254,7 @@ app.post('/telegram/webhook', express.json(), async (req, res) => {
                             db.setSetting('telegram_link_pins', JSON.stringify(pending));
                             
                             await telegram.sendMessage(chatId,
-                                `✅ <b>Telegram connected${firstName ? ', ' + firstName : ''}!</b>\n\n📧 Linked to: <code>${linkEmail}</code>\n\nIf you win a raffle, you'll get a notification right here with your claim link! 🎰⚡\n\nYou can close this chat and go back to the review form.`
+                                `✅ <b>Telegram connected${firstName ? ', ' + firstName : ''}!</b>\n\n📧 Linked to: <code>${telegramLink.escapeHtml(linkEmail)}</code>\n\nIf you win a raffle, you'll get a notification right here with your claim link! 🎰⚡\n\nYou can close this chat and go back to the review form.`
                             );
                             
                             console.log(`📱 Telegram linked: ${linkEmail} → chat ${chatId}`);
@@ -256,7 +264,7 @@ app.post('/telegram/webhook', express.json(), async (req, res) => {
                         // But we can still store the link for when they do
                         // For now, just tell them to submit first
                         await telegram.sendMessage(chatId,
-                            `⚠️ No account found for <code>${linkEmail}</code>.\n\nPlease submit your review first, then connect Telegram.`
+                            `⚠️ No account found for <code>${telegramLink.escapeHtml(linkEmail)}</code>.\n\nPlease submit your review first, then connect Telegram.`
                         );
                     }
                 } else {

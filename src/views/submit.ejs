@@ -77,7 +77,10 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
 
             <!-- Telegram connect — shown AFTER successful submission (if not already linked) -->
             <div class="mt-6" x-show="!telegramLinked">
-                <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-left max-w-sm mx-auto">
+                <div x-show="telegramEmailSent" x-cloak class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-left max-w-sm mx-auto text-sm text-gray-700">
+                    📧 Check your inbox. We sent a link to connect Telegram. Open it on the device where you use Telegram, then press Start.
+                </div>
+                <div x-show="!telegramEmailSent" class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-left max-w-sm mx-auto">
                     <div class="text-sm font-semibold text-gray-700 mb-2">📱 Get notified on Telegram</div>
                     <p class="text-xs text-gray-600 mb-3">Want instant notifications if you win? Connect your Telegram in seconds — no extra info needed.</p>
                     <button
@@ -453,6 +456,7 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
 
             // Telegram linking state
             telegramLinked: false,
+            telegramEmailSent: false,
 
             init() {
                 var self = this;
@@ -504,8 +508,8 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
                         body: JSON.stringify({ email: this.email.trim() })
                     });
                     const data = await resp.json();
-                    if (data.success && data.deepLink) {
-                        window.open(data.deepLink, '_blank');
+                    if (data.success) {
+                        this.telegramEmailSent = true;
                     }
                 } catch (e) {
                     console.error('Telegram connect error:', e);
