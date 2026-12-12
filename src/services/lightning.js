@@ -1,13 +1,37 @@
 /**
  * Lightning Network service
- * Connects to Voltage LND node via REST API
+ * Talks to a Lightning wallet through one of two backends:
+ *   - 'lnd': an LND node over its REST API (LND_REST_URL + LND_MACAROON)
+ *   - 'nwc': any Nostr Wallet Connect wallet such as Alby Hub (NWC_URL),
+ *            see lightning-nwc.js
  * Handles Lightning Address resolution and payments
  */
 
 const db = require('./database');
+const nwc = require('./lightning-nwc');
 
 const LND_REST_URL = process.env.LND_REST_URL;
 const LND_MACAROON = process.env.LND_MACAROON;
+
+/**
+ * Which backend is active. LIGHTNING_BACKEND=lnd|nwc decides explicitly, so
+ * switching back to LND is one variable. Without it: NWC only when NWC_URL is
+ * set and LND is not configured, otherwise LND (the original behaviour).
+ */
+function backend() {
+    const wanted = String(process.env.LIGHTNING_BACKEND || '').toLowerCase();
+    if (wanted === 'lnd' || wanted === 'nwc') return wanted;
+    const hasLnd = Boolean(process.env.LND_REST_URL && process.env.LND_MACAROON);
+    return !hasLnd && nwc.isConfigured() ? 'nwc' : 'lnd';
+}
+
+function useNwc() {
+    return backend() === 'nwc';
+}
+
+// Invoices older than this cannot be open any more (the longest expiry we set is 30 days).
+const NWC_INVOICE_LOOKBACK_MS = 31 * 24 * 60 * 60 * 1000;
+const MEMPOOL_API = 'https://mempool.space/api';
 
 // ── Site-scoped spending guard ──────────────────────────────────────────
 // The LND node is shared with other sites, so its channel balance is NOT
@@ -143,6 +167,7 @@ async function getChannelBalance() {
  * Decode a BOLT11 payment request
  */
 async function decodePayReq(payReq) {
+    if (useNwc()) return nwc.decodePayReq(payReq);
     return await lndRequest(`/v1/payreq/${payReq}`);
 }
 
@@ -177,6 +202,10 @@ async function payInvoice(payReq, amountSats = null) {
             error.paymentOutcome = 'not_sent';
             throw error;
         }
+    }
+
+    if (useNwc()) {
+        return await nwc.payInvoice(payReq, amountSats);
     }
 
     const body = {
@@ -385,6 +414,32 @@ async function payLightningAddress(address, amountSats, comment = '') {
  * Check if LND node is configured and reachable
  */
 async function isConfigured() {
+    if (useNwc()) {
+        if (!nwc.isConfigured()) {
+            return { configured: false, reason: 'NWC_URL not set' };
+        }
+        try {
+            const { info, methods, missing } = await nwc.getInfo();
+            if (missing.length) {
+                return {
+                    configured: false,
+                    reason: `NWC connection is missing permissions: ${missing.join(', ')}`
+                };
+            }
+            return {
+                configured: true,
+                backend: 'nwc',
+                alias: info.alias,
+                pubkey: info.pubkey,
+                synced: true,
+                blockHeight: info.block_height,
+                methods
+            };
+        } catch (error) {
+            return { configured: false, reason: error.message };
+        }
+    }
+
     if (!LND_REST_URL || !LND_MACAROON) {
         return { configured: false, reason: 'LND_REST_URL or LND_MACAROON not set' };
     }
@@ -411,6 +466,7 @@ async function isConfigured() {
  * Generate a new on-chain address from LND and track it in DB
  */
 async function generateOnChainAddress() {
+    if (useNwc()) return ensureStaticOnchainAddress();
     const result = await lndRequest('/v2/wallet/address/next', 'POST', {
         type: 'TAPROOT_PUBKEY',
         account: 'default'
@@ -430,11 +486,45 @@ async function generateOnChainAddress() {
 }
 
 /**
+ * NWC has no on-chain support, so donations use one fixed address (the
+ * DONATION_ADDRESS variable, taken from the wallet) and checkStaticOnchainDeposits()
+ * finds the payments through mempool.space. Returns null when it is not set.
+ * Any older address in the database (from a previous LND node) is retired so
+ * it stops being shown.
+ */
+function ensureStaticOnchainAddress() {
+    const address = (process.env.DONATION_ADDRESS || '').trim();
+    if (!address) {
+        depositCache.onchainAddress = null;
+        return null;
+    }
+    const active = db.getActiveDepositAddress('onchain');
+    if (!active || active.address !== address) {
+        db.deactivateAllDepositAddresses('onchain');
+        db.createDepositAddress(address, 'onchain', null, null, 'static address (NWC mode)');
+    }
+    depositCache.onchainAddress = address;
+    return address;
+}
+
+/**
  * Create a Lightning invoice (zero-amount or specified amount) and track in DB
  * Zero-amount donation invoices get 30-day expiry (no volatility concern for donations).
  * Custom-amount invoices get 7-day expiry.
  */
 async function createDonationInvoice(amountSats = 0, memo = 'Donation to Reviews Raffle') {
+    if (useNwc()) {
+        if (!(amountSats > 0)) {
+            const err = new Error('NWC wallets cannot make zero-amount invoices. Give an amount.');
+            err.code = 'NWC_AMOUNT_REQUIRED';
+            throw err;
+        }
+        const { bolt11, paymentHash } = await nwc.makeInvoice(amountSats, memo, 604800);
+        db.createDepositAddress(bolt11, 'lightning', bolt11, paymentHash, `${memo} (${amountSats} sats)`);
+        console.log(`⚡ Created ${amountSats} sat Lightning invoice (NWC)`);
+        return { bolt11, paymentHash };
+    }
+
     const expiry = amountSats === 0 ? '2592000' : '604800'; // 30 days for zero-amount, 7 days for custom
     const body = { memo, expiry };
     if (amountSats > 0) {
@@ -498,6 +588,19 @@ function getDepositInfoCached() {
  * This is the SLOW path — only called during warmup and background refresh.
  */
 async function getDepositInfo() {
+    if (useNwc()) {
+        // No standing zero-amount invoice with NWC: visitors generate an
+        // invoice with an amount. An invoice cached from an old LND node is dropped.
+        ensureStaticOnchainAddress();
+        depositCache.lightningInvoice = null;
+        depositCache.lightningPaymentHash = null;
+        depositCache.lastExpiryCheck = Date.now();
+        return {
+            onchainAddress: depositCache.onchainAddress,
+            lightningInvoice: null
+        };
+    }
+
     // Try to load from DB if cache is empty
     if (!depositCache.onchainAddress || !depositCache.lightningInvoice) {
         const onchain = db.getActiveDepositAddress('onchain');
@@ -554,6 +657,7 @@ async function refreshDepositInfoIfNeeded() {
  * Check if the active on-chain address received funds; rotate if so
  */
 async function checkOnChainDeposits() {
+    if (useNwc()) return checkStaticOnchainDeposits();
     if (!depositCache.onchainAddress) return;
     
     try {
@@ -587,6 +691,64 @@ async function checkOnChainDeposits() {
 }
 
 /**
+ * NWC mode: find payments to the static donation address through mempool.space.
+ * Each confirmed transaction is credited once (its txid is stored in the
+ * payment_hash column of a row of type 'onchain_tx'). A transaction that spends
+ * from the address is skipped, so change sent back to it is not counted as a donation.
+ */
+async function checkStaticOnchainDeposits() {
+    const address = depositCache.onchainAddress;
+    if (!address) return;
+    try {
+        const response = await fetch(`${MEMPOOL_API}/address/${address}/txs`, {
+            signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) throw new Error(`mempool.space returned ${response.status}`);
+        const txs = await response.json();
+        if (!Array.isArray(txs)) return;
+
+        for (const tx of txs) {
+            if (!tx.txid || !tx.status || !tx.status.confirmed) continue;
+            const spendsFromAddress = (tx.vin || []).some(
+                input => input.prevout && input.prevout.scriptpubkey_address === address
+            );
+            if (spendsFromAddress) continue;
+            const amountSats = (tx.vout || [])
+                .filter(output => output.scriptpubkey_address === address)
+                .reduce((sum, output) => sum + (output.value || 0), 0);
+            if (amountSats <= 0) continue;
+            if (db.getDepositAddressByPaymentHash(tx.txid)) continue; // already credited
+
+            const row = db.createDepositAddress(address, 'onchain_tx', null, tx.txid, 'on-chain donation');
+            db.markDepositReceived(row.id, amountSats);
+            const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
+            db.setSetting('raffle_fund_sats', String(currentFund + amountSats));
+            console.log(`💰 On-chain deposit credited: ${amountSats} sats (tx ${tx.txid.substring(0, 12)}...). Fund ${currentFund} -> ${currentFund + amountSats}`);
+        }
+    } catch (err) {
+        console.warn('⚠️  Error checking on-chain deposits:', err.message);
+    }
+}
+
+/**
+ * Look up one tracked invoice on whichever backend is active.
+ * Returns { settled, amountSats } or throws when the lookup fails.
+ */
+async function lookupTrackedInvoice(paymentHash) {
+    if (useNwc()) {
+        const invoice = await nwc.lookupInvoice(paymentHash);
+        return { settled: invoice.state === 'SETTLED', amountSats: invoice.amountSats };
+    }
+    const hashBase64 = Buffer.from(paymentHash, 'hex').toString('base64')
+        .replace(/\+/g, '-').replace(/\//g, '_');
+    const lndInvoice = await lndRequest(`/v2/invoices/lookup?payment_hash=${hashBase64}`);
+    return {
+        settled: lndInvoice.state === 'SETTLED',
+        amountSats: parseInt(lndInvoice.amt_paid_sat || lndInvoice.value || '0')
+    };
+}
+
+/**
  * Check ALL unpaid Lightning invoices (cached + custom-amount from DB) for settlement.
  * This catches both the zero-amount donation invoice AND custom-amount invoices
  * generated via the "Generate" button on the donation page.
@@ -594,18 +756,24 @@ async function checkOnChainDeposits() {
 async function checkLightningDeposits() {
     try {
         // Get ALL unpaid Lightning invoices from DB
-        const unpaidInvoices = db.getUnpaidLightningInvoices();
+        let unpaidInvoices = db.getUnpaidLightningInvoices();
+        if (useNwc()) {
+            // Invoices from an old LND node are not in this wallet, and old ones cannot be open any more.
+            const cutoff = Date.now() - NWC_INVOICE_LOOKBACK_MS;
+            unpaidInvoices = unpaidInvoices.filter(row => {
+                const created = Date.parse(String(row.created_at || '').replace(' ', 'T') + 'Z');
+                return Number.isFinite(created) && created >= cutoff;
+            });
+        }
         
         for (const dbInvoice of unpaidInvoices) {
             if (!dbInvoice.payment_hash) continue;
             
             try {
-                const hashBase64 = Buffer.from(dbInvoice.payment_hash, 'hex').toString('base64')
-                    .replace(/\+/g, '-').replace(/\//g, '_');
-                const lndInvoice = await lndRequest(`/v2/invoices/lookup?payment_hash=${hashBase64}`);
+                const looked = await lookupTrackedInvoice(dbInvoice.payment_hash);
                 
-                if (lndInvoice.state === 'SETTLED') {
-                    const amountSats = parseInt(lndInvoice.amt_paid_sat || lndInvoice.value || '0');
+                if (looked.settled) {
+                    const amountSats = looked.amountSats;
                     console.log(`⚡ Lightning deposit detected: ${amountSats} sats (invoice ${dbInvoice.payment_hash.substring(0, 12)}...)`);
                     
                     // Mark received in DB
@@ -690,6 +858,7 @@ function backoffDelay(retries) {
  * Auto-reconnects on disconnection with exponential backoff.
  */
 async function subscribeToInvoices() {
+    if (useNwc()) return; // NWC mode polls every minute instead
     if (!LND_REST_URL || !LND_MACAROON) return;
     
     // Try v1 endpoint first (wider compatibility), then v2
@@ -776,6 +945,7 @@ async function subscribeToInvoices() {
  * Auto-reconnects on disconnection with exponential backoff.
  */
 async function subscribeToTransactions() {
+    if (useNwc()) return; // NWC mode watches the static address through mempool.space
     if (!LND_REST_URL || !LND_MACAROON) return;
     
     const url = `${LND_REST_URL}/v1/transactions/subscribe`;
@@ -901,6 +1071,7 @@ async function warmDepositCache() {
 }
 
 module.exports = {
+    backend,
     getNodeInfo,
     getWalletBalance,
     getChannelBalance,

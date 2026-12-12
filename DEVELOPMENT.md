@@ -4,12 +4,12 @@ The human-facing overview lives in [README.md](README.md). This file is for peop
 
 ## Stack
 
-- **Server:** Node.js (18 or later) and Express
+- **Server:** Node.js (22 or later) and Express
 - **Pages:** EJS templates and Tailwind CSS, server-rendered
 - **Database:** SQLite through `sql.js` (an in-memory database saved to a file)
 - **Bitcoin data:** [mempool.space](https://mempool.space) (block heights and hashes)
 - **Merchant data:** [BTCMap](https://btcmap.org) API
-- **Prize delivery:** Lightning claim links (LNURL-withdraw) through an LND node
+- **Prize delivery:** Lightning claim links (LNURL-withdraw), paid by an LND node or a Nostr Wallet Connect (NWC) wallet such as Alby Hub
 - **Email:** Resend, when configured
 - **Notifications:** Telegram bot for admin alerts, when configured
 - **Hosting:** Railway, deployed from `main`
@@ -20,7 +20,7 @@ The human-facing overview lives in [README.md](README.md). This file is for peop
 | --- | --- |
 | `src/index.js` | App entry: middleware, routes, and the 5-minute watcher (`checkRaffleEvents()`) |
 | `src/routes/` | `pages.js` (HTML pages), `api.js` (JSON API), `admin.js` (admin panel and actions), `location.js` (per-location mini-sites) |
-| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js`, `database.js`, `email.js`, `telegram.js`, `price.js`, `anthropic.js`, `scraper.js`, `auth.js` |
+| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js` (LND backend and shared payment logic), `lightning-nwc.js` (NWC backend), `database.js`, `email.js`, `telegram.js`, `price.js`, `anthropic.js`, `scraper.js`, `auth.js` |
 | `src/views/` | EJS templates. `layout.ejs` holds the shared head, header, footer and the Open Graph tags |
 | `src/tests/` | Plain Node test files, run by `npm test` |
 | `public/` | Static files: built CSS, fonts, images (`public/images/rr-*.webp` is the parrot artwork) |
@@ -78,8 +78,10 @@ npm run build
 | `BASE_URL` | Public base URL, used in claim links | Yes in production |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Enables the AI review-assistance tool | No |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Winner email notifications | No, but recommended |
-| `LND_REST_URL`, `LND_MACAROON` | LND node used to create invoices and pay claims | Required to take Lightning deposits and deliver prizes |
-| `DONATION_ADDRESS` | On-chain address shown on the home page | Recommended |
+| `LIGHTNING_BACKEND` | `lnd` or `nwc`. Without it: `nwc` when only `NWC_URL` is set, otherwise `lnd` | No |
+| `LND_REST_URL`, `LND_MACAROON` | LND node used to create invoices and pay claims | With the `lnd` backend |
+| `NWC_URL` | Nostr Wallet Connect link from the wallet (treat as a password) | With the `nwc` backend |
+| `DONATION_ADDRESS` | On-chain donation address. Required with `nwc`, which cannot make addresses | With `nwc`, recommended otherwise |
 | `AUTO_PAY_ENABLED`, `DEFAULT_PRIZE_SATS` | Automatic payout switch and default prize | No |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_APPROVE_TOKEN` | Admin alerts and one-tap approve links | No |
 
@@ -96,6 +98,25 @@ See `.env.example` for the full set. Production values belong in Railway variabl
 7. Periods that were mined with approved tickets but never drawn are **not** drawn automatically. The admin gets one alert per period and can run a catch-up draw by hand. A catch-up draw spends half of the pool, so it needs an explicit decision.
 
 The site stores the trigger block, hash, ticket count, winning index and prize amount with each raffle, so any result can be checked by hand.
+
+## Lightning backends
+
+Payments go through `src/services/lightning.js`. It picks a backend with `LIGHTNING_BACKEND`, so switching is one Railway variable and no code change.
+
+| | `lnd` | `nwc` |
+| --- | --- | --- |
+| Wallet | LND node, REST API | Any NWC wallet, for example Alby Hub |
+| Needs | `LND_REST_URL`, `LND_MACAROON`, a reachable node | `NWC_URL`, `DONATION_ADDRESS` |
+| Pay a claim | `/v1/channels/transactions` | `pay_invoice` |
+| Lightning donations | A standing zero-amount invoice plus amount invoices, instant settlement stream | Amount invoices only (NWC wallets cannot make zero-amount invoices), checked with `lookup_invoice` every minute |
+| On-chain donations | A new address from the node after each payment | One fixed `DONATION_ADDRESS`, watched through mempool.space. A confirmed payment is credited once by txid. A transaction that spends from the address is ignored |
+
+NWC details:
+
+- Create the connection in the wallet (Alby Hub: Connections, new app) with the permissions `get_info`, `make_invoice`, `pay_invoice`, `lookup_invoice`, and a spending limit that covers at least one prize. The limit is a second wall behind the ledger budget in `getSiteAvailableSats()`. `/admin` Lightning status names any missing permission.
+- Payment outcomes use the same labels as LND (`paymentOutcome` is `not_sent` or `unknown`), because the claim logic relies on them. A wallet refusal (quota, balance, restricted) or a request no relay accepted is `not_sent`. A timeout or a generic failure is first checked with `lookup_invoice` on the payment hash: only a settled payment (with a preimage that matches the hash) counts as paid and only a failed payment counts as `not_sent`. Everything else stays `unknown`, and the claim stays in `processing` for manual reconciliation.
+- Invoices from an old LND node in the database are ignored in `nwc` mode, and the old LND address and standing invoice are retired from the home page.
+- Tests: `src/tests/nwc-lightning.test.js` (outcomes, deposits, backend choice, with a fake wallet) and `src/tests/nwc-wire.test.js` (the real NWC client against a local relay and a mock wallet).
 
 ## Pool Partners
 
