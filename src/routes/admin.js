@@ -12,6 +12,7 @@ const lightning = require('../services/lightning');
 const anthropic = require('../services/anthropic');
 const telegram = require('../services/telegram');
 const auth = require('../services/auth');
+const payoutMode = require('../services/payout-mode');
 const raffleService = require('../services/raffle');
 const btcmap = require('../services/btcmap');
 
@@ -633,9 +634,14 @@ router.post('/raffle/:id/mark-paid', (req, res) => {
             return res.status(409).json({ error: 'Claim is processing; reconcile the Lightning payment before marking it paid' });
         }
         /* A payout made outside the app must also close the winner's LNURL
-           link, otherwise the same prize can be claimed again. */
+           link, otherwise the same prize can be claimed again. In manual mode
+           the claim becomes 'claimed' so the winner's page says it was paid. */
         if (target && target.claim_status === 'pending') {
-            db.markRaffleClaimExpired(target.id);
+            if (payoutMode.isManualPayout()) {
+                db.markRaffleManuallyPaid(target.id);
+            } else {
+                db.markRaffleClaimExpired(target.id);
+            }
         }
         db.markRafflePaid(parseInt(id));
         
@@ -671,6 +677,9 @@ router.post('/raffle/:id/pay', async (req, res) => {
        one state, so only one of them can pay a prize. */
     let claimReserved = false;
     try {
+        if (payoutMode.isManualPayout()) {
+            return res.status(409).json({ error: 'PAYOUT_MODE is manual: the site does not send payments. Pay from your own wallet, then press Mark Paid.' });
+        }
         const { id } = req.params;
         const { amountSats } = req.body;
         

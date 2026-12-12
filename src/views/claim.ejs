@@ -56,6 +56,67 @@
             <a href="/" class="mt-6 inline-block text-bitcoin hover:underline">← Back to home</a>
         </div>
 
+        <% } else if (typeof payoutMode !== 'undefined' && payoutMode === 'manual') { %>
+        <!-- Manual payout: winner leaves a Lightning address, the organiser pays by hand -->
+        <div class="text-center">
+            <div class="text-6xl mb-4">🎉</div>
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">You won the Reviews Raffle!</h1>
+            <p class="text-gray-600 mb-6">
+                Your prize: <strong class="text-bitcoin"><%= raffle.prize_amount_sats ? raffle.prize_amount_sats.toLocaleString() : '0' %> sats</strong>
+            </p>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-lg p-6 mb-6">
+            <div id="manual-done" class="<%= raffle.manual_payout_requested_at ? '' : 'hidden' %> mb-4 bg-green-50 border border-green-200 rounded-lg p-4 text-sm text-green-800">
+                ✅ We have your Lightning address<span id="manual-saved-address"><% if (raffle.manual_payout_address) { %>: <code><%= raffle.manual_payout_address %></code><% } %></span>.
+                We send prizes by hand, usually within a few days. You can send a different address below if this one is wrong.
+            </div>
+            <h2 class="text-xl font-bold mb-2">Where should we send it?</h2>
+            <p class="text-gray-600 text-sm mb-4">Enter your <strong>Lightning address</strong>. It looks like an email address, for example <code>name@walletofsatoshi.com</code>. Most Lightning wallets show it in their receive screen.</p>
+            <form id="manual-form" class="flex flex-col sm:flex-row gap-3">
+                <input id="manual-address" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false"
+                       placeholder="name@wallet.com" required maxlength="128"
+                       class="flex-1 border border-gray-300 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-bitcoin">
+                <button id="manual-submit" type="submit" class="bg-bitcoin text-white px-6 py-3 rounded-lg font-bold hover:bg-bitcoin-dark transition">Send my prize</button>
+            </form>
+            <p id="manual-error" class="hidden text-red-600 text-sm mt-3"></p>
+            <p class="text-xs text-gray-500 mt-4">No Lightning wallet yet? Install Phoenix, Wallet of Satoshi or Muun, copy the address from its receive screen, and come back to this page.</p>
+        </div>
+        <script>
+        (function () {
+            var form = document.getElementById('manual-form');
+            var input = document.getElementById('manual-address');
+            var button = document.getElementById('manual-submit');
+            var err = document.getElementById('manual-error');
+            var done = document.getElementById('manual-done');
+            var saved = document.getElementById('manual-saved-address');
+            form.addEventListener('submit', function (ev) {
+                ev.preventDefault();
+                err.classList.add('hidden');
+                button.disabled = true;
+                fetch('/api/claim/<%= raffle.claim_token %>/manual-payout', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ lightningAddress: input.value })
+                }).then(function (r) { return r.json(); }).then(function (data) {
+                    button.disabled = false;
+                    if (data && data.success) {
+                        saved.textContent = ': ' + input.value.trim().toLowerCase();
+                        done.classList.remove('hidden');
+                        input.value = '';
+                    } else {
+                        err.textContent = (data && data.error) || 'Something went wrong. Please try again.';
+                        err.classList.remove('hidden');
+                    }
+                }).catch(function () {
+                    button.disabled = false;
+                    err.textContent = 'Network error. Please try again.';
+                    err.classList.remove('hidden');
+                });
+            });
+        })();
+        </script>
+
         <% } else { %>
         <!-- Active Claim -->
         <div x-data="claimPage()" x-init="startPolling()">

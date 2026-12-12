@@ -102,6 +102,7 @@ Didn't sign up for this? Remove your email: ${optOutLink}
  * Winner clicks link → sees QR code → scans with any Lightning wallet → gets sats
  */
 async function sendWinnerEmail(emailAddr, prizeAmount, claimToken, blockHeight) {
+    const manual = require('./payout-mode').isManualPayout();
     const baseUrl = process.env.BASE_URL || 'http://localhost:3000';
     const claimLink = `${baseUrl}/claim/${claimToken}`;
     
@@ -136,8 +137,9 @@ async function sendWinnerEmail(emailAddr, prizeAmount, claimToken, blockHeight) 
                     </p>
                     
                     <p style="text-align: center; color: #666;">
-                        Click the button above to see a QR code.<br>
-                        Scan it with <strong>any Lightning wallet</strong> to receive your sats instantly.
+                        ${manual
+                            ? 'Click the button above and enter your <strong>Lightning address</strong>.<br>We will send your sats to it by hand, usually within a few days.'
+                            : 'Click the button above to see a QR code.<br>Scan it with <strong>any Lightning wallet</strong> to receive your sats instantly.'}
                     </p>
                     
                     <p style="margin-top: 20px; font-size: 14px; color: #666;">
@@ -164,8 +166,9 @@ Your prize: ${prizeAmount ? prizeAmount.toLocaleString() + ' sats' : 'TBD'}
 Click here to claim your prize:
 ${claimLink}
 
-You'll see a QR code — just scan it with any Lightning wallet to receive your sats.
-Works with: Phoenix, Wallet of Satoshi, Muun, Breez, Zeus, BlueWallet, and more.
+${manual
+    ? "Enter your Lightning address on that page and we will send your sats to it by hand, usually within a few days."
+    : "You'll see a QR code — just scan it with any Lightning wallet to receive your sats.\nWorks with: Phoenix, Wallet of Satoshi, Muun, Breez, Zeus, BlueWallet, and more."}
 
 Raffle Block: #${blockHeight ? blockHeight.toLocaleString() : 'N/A'}
 This link expires in 30 days.
