@@ -99,7 +99,7 @@
 
             <div>
                 <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Google Review Link</div>
-                <a href="<%= ticket.review_link %>" target="_blank" 
+                <a href="<%= safeUrl(ticket.review_link) || '#' %>" target="_blank" rel="noopener noreferrer nofollow ugc" 
                    class="text-blue-600 hover:underline break-all text-sm">
                     🔗 Open Review
                 </a>

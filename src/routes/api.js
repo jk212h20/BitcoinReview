@@ -13,8 +13,10 @@ const btcmap = require('../services/btcmap');
 const lightning = require('../services/lightning');
 const anthropic = require('../services/anthropic');
 const telegram = require('../services/telegram');
+const telegramLink = require('../services/telegram-link');
 const payoutMode = require('../services/payout-mode');
 const price = require('../services/price');
+const { validateReviewLink } = require('../services/review-links');
 
 /**
  * POST /api/submit
@@ -71,39 +73,14 @@ router.post('/submit', async (req, res) => {
         }
         
         // Validate review link if provided
+        let validatedReviewLink = null;
         if (hasReview) {
-            const link = reviewLink.trim();
-            // Accept any Google Maps/review-like URL
-            // Allowed major review platforms (when review_link_mode = 'all')
-            const TRUSTED_REVIEW_DOMAINS = [
-                /google\.com\/maps/,
-                /maps\.app\.goo\.gl/,
-                /g\.page/,
-                /goo\.gl\/maps/,
-                /yelp\.com\/biz/,
-                /tripadvisor\.com/,
-                /trustpilot\.com\/review/,
-                /facebook\.com\/.+\/reviews/,
-                /foursquare\.com/,
-                /opentable\.com/,
-                /zomato\.com/,
-                /yellowpages\.com/,
-                /bbb\.org/,
-                /glassdoor\.com/,
-                /indeed\.com\/cmp/,
-                /apple\.com\/maps/,
-                /maps\.apple\.com/
-            ];
-
+            // Parse the URL and compare the hostname (exact or subdomain);
+            // see src/services/review-links.js.
             const reviewLinkMode = db.getSetting('review_link_mode') || 'google';
-            let isValidLink;
-            if (reviewLinkMode === 'google') {
-                isValidLink = /google\.com\/maps|maps\.app\.goo\.gl|g\.page|goo\.gl\/maps/.test(link);
-            } else {
-                // 'all' mode — must match a trusted review domain
-                isValidLink = TRUSTED_REVIEW_DOMAINS.some(pattern => pattern.test(link));
-            }
-            if (!isValidLink) {
+            const linkCheck = validateReviewLink(reviewLink, reviewLinkMode);
+            validatedReviewLink = linkCheck.link;
+            if (!linkCheck.ok) {
                 return res.status(400).json({
                     success: false,
                     error: reviewLinkMode === 'google'
@@ -117,7 +94,7 @@ router.post('/submit', async (req, res) => {
         
         const cleanEmail = hasEmail ? userEmail.trim().toLowerCase() : null;
         const cleanLnurl = hasLnurl ? lnurl.trim() : null;
-        const cleanReview = hasReview ? reviewLink.trim() : null;
+        const cleanReview = hasReview ? validatedReviewLink : null;
         
         let user = null;
         let userCreated = false;
@@ -244,91 +221,18 @@ router.post('/submit', async (req, res) => {
 });
 
 /**
- * POST /api/register (legacy - redirects to unified submit)
+ * Retired endpoints.
+ *
+ * POST /api/register and POST /api/submit-review predate the unified
+ * POST /api/submit. Nothing in the site calls them. /submit-review marked
+ * entries as approved without admin review and attached them to any
+ * registered email, so both now answer 410 Gone.
  */
-router.post('/register', async (req, res) => {
-    const { email: userEmail, lnurl } = req.body;
-    // Forward to unified endpoint
-    req.body.reviewLink = null;
-    const { v4: uuidv4 } = require('uuid');
-    
-    try {
-        if (!userEmail || !lnurl) {
-            return res.status(400).json({
-                success: false,
-                error: 'Email and Lightning address are required'
-            });
-        }
-        
-        const optOutToken = uuidv4();
-        const result = db.findOrCreateUser(userEmail.toLowerCase(), lnurl, optOutToken);
-        
-        if (result.error) {
-            return res.status(400).json({ success: false, error: result.error });
-        }
-        
-        if (result.created && userEmail) {
-            email.sendRegistrationEmail(userEmail, result.user.opt_out_token).catch(err => {
-                console.error('Failed to send registration email:', err);
-            });
-        }
-        
-        res.json({
-            success: true,
-            message: 'Registration successful! Check your email for confirmation.'
-        });
-    } catch (error) {
-        console.error('Registration error:', error);
-        res.status(500).json({ success: false, error: 'Registration failed. Please try again.' });
-    }
-});
-
-/**
- * POST /api/submit-review (legacy - redirects to unified submit)
- */
-router.post('/submit-review', async (req, res) => {
-    req.body.lnurl = null;
-    // Forward to the unified handler logic
-    const { email: userEmail, reviewLink } = req.body;
-    req.body = { email: userEmail, lnurl: null, reviewLink };
-    
-    // Just call the unified submit logic
-    try {
-        const hasEmail = userEmail && userEmail.trim().length > 0;
-        const hasReview = reviewLink && reviewLink.trim().length > 0;
-        
-        if (!hasReview) {
-            return res.status(400).json({ success: false, error: 'Review link is required' });
-        }
-        
-        const cleanEmail = hasEmail ? userEmail.trim().toLowerCase() : null;
-        const cleanReview = reviewLink.trim();
-        
-        let user = null;
-        if (cleanEmail) {
-            user = db.findUserByEmail(cleanEmail);
-            if (!user) {
-                return res.status(400).json({ success: false, error: 'Email not registered. Please register first.' });
-            }
-        }
-        
-        const currentHeight = await bitcoin.getCurrentBlockHeight();
-        const raffleBlock = bitcoin.getNextRaffleBlock(currentHeight);
-        
-        const ticket = db.createTicket(user ? user.id : null, cleanReview, null, null, raffleBlock);
-        if (user) {
-            db.validateTicket(ticket.id, true, 'Auto-validated');
-        }
-        
-        res.json({
-            success: true,
-            message: 'Review submitted and validated! You are entered in the raffle.',
-            raffleBlock
-        });
-    } catch (error) {
-        console.error('Submit review error:', error);
-        res.status(500).json({ success: false, error: 'Failed to submit review. Please try again.' });
-    }
+router.post(['/register', '/submit-review'], (req, res) => {
+    res.status(410).json({
+        success: false,
+        error: 'This endpoint has been retired. Use the form at /submit.'
+    });
 });
 
 /**
@@ -337,7 +241,11 @@ router.post('/submit-review', async (req, res) => {
  */
 router.get('/merchants', async (req, res) => {
     try {
-        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+        // Forcing a BTCMap re-download is admin-only; for everyone else the
+        // flag is ignored and they get the normal cached read.
+        const auth = require('../services/auth');
+        const wantsRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+        const forceRefresh = wantsRefresh && auth.isAuthenticated(req, res, db);
         const merchants = await btcmap.getMerchantList({ forceRefresh });
         res.json({
             success: true,
@@ -392,7 +300,7 @@ router.get('/raffle-info', async (req, res) => {
 router.get('/stats', async (req, res) => {
     try {
         const userCount = db.getUserCount();
-        const raffles = db.getAllRaffles();
+        const totalRaffles = db.getRaffleCount();
         
         // Gracefully handle blockchain API timeouts so healthcheck still passes
         let info = null;
@@ -409,7 +317,7 @@ router.get('/stats', async (req, res) => {
             stats: {
                 registeredUsers: userCount,
                 currentRaffleTickets: ticketCount,
-                totalRaffles: raffles.length,
+                totalRaffles,
                 nextRaffleBlock: info ? info.nextRaffleBlock : null,
                 blocksUntilRaffle: info ? info.blocksUntilNext : null,
                 timeEstimate: info ? info.timeEstimate : null
@@ -739,7 +647,7 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
         }
 
         try {
-            console.log(`⚡ LNURL-withdraw: paying ${prizeSats} sats for claim ${token.substring(0, 8)}...`);
+            console.log(`⚡ LNURL-withdraw: paying ${prizeSats} sats for raffle #${raffle.id}`);
             const paymentResult = await lightning.payInvoice(pr);
             const paymentHash = paymentResult.payment_hash || '';
             try {
@@ -820,6 +728,7 @@ router.post('/claim/:token/manual-payout', async (req, res) => {
 });
 
 router.get('/claim/:token/status', (req, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     try {
         const { token } = req.params;
         const raffle = db.findRaffleByClaimToken(token);
@@ -845,49 +754,42 @@ router.get('/claim/:token/status', (req, res) => {
 
 /**
  * POST /api/telegram/link
- * Generate a PIN tied to an email address and return a Telegram deep link.
- * The user opens the link, messages the bot, and the bot links their chat ID to their email.
- * Body: { email: "user@example.com" }
+ * Body: { email }
+ * Email-verified: a one-time Telegram deep link is sent to the participant's
+ * own inbox, never returned to the caller. Opening it proves control of the
+ * address, so nobody can attach their Telegram to someone else's email.
+ * The answer is identical whether or not the email is known.
  */
-router.post('/telegram/link', (req, res) => {
+router.post('/telegram/link', async (req, res) => {
     try {
-        const { email: userEmail } = req.body;
-        
-        if (!userEmail || !userEmail.trim()) {
+        const raw = req.body && req.body.email;
+        if (typeof raw !== 'string' || !raw.trim()) {
             return res.status(400).json({ success: false, error: 'Email is required' });
         }
-        
-        const cleanEmail = userEmail.trim().toLowerCase();
-        
-        // Generate a short PIN
-        const pin = Math.random().toString(36).substring(2, 10).toUpperCase();
-        const expires = Date.now() + 30 * 60 * 1000; // 30 minutes
-        
-        // Store PIN → email mapping in settings (similar to admin invite PINs)
-        const pendingRaw = db.getSetting('telegram_link_pins') || '{}';
-        let pending = {};
-        try { pending = JSON.parse(pendingRaw); } catch(e) {}
-        
-        // Prune expired PINs
-        for (const [k, v] of Object.entries(pending)) {
-            if (v.expires < Date.now()) delete pending[k];
+        const cleanEmail = raw.trim().toLowerCase();
+
+        const user = db.findUserByEmail(cleanEmail);
+        if (user) {
+            const pin = telegramLink.createPin(db, cleanEmail);
+            if (pin) {
+                const deepLink = telegramLink.deepLinkFor(pin);
+                const subject = 'Connect Telegram to Reviews Raffle';
+                const html = `<p>Open this link on the device where you use Telegram, then press Start:</p><p><a href="${deepLink}">${deepLink}</a></p><p>The link works once and expires in 30 minutes. If you did not ask for it, ignore this email.</p>`;
+                const text = `Open this link on the device where you use Telegram, then press Start:\n${deepLink}\n\nThe link works once and expires in 30 minutes. If you did not ask for it, ignore this email.`;
+                email.sendEmail(cleanEmail, subject, html, text).catch(err => {
+                    console.error('Telegram link email failed:', err.message);
+                });
+            }
         }
-        
-        pending[pin] = { email: cleanEmail, expires, createdAt: Date.now() };
-        db.setSetting('telegram_link_pins', JSON.stringify(pending));
-        
-        const botUsername = process.env.TELEGRAM_BOT_USERNAME || 'CoraTelegramBot';
-        const deepLink = `https://t.me/${botUsername}?start=notify_${pin}`;
-        
+
         res.json({
             success: true,
-            deepLink,
-            pin,
-            expiresIn: '30 minutes'
+            emailSent: true,
+            message: 'If this email has a submitted review, we sent it a link to connect Telegram. Open it from your inbox.'
         });
     } catch (error) {
         console.error('Telegram link error:', error);
-        res.status(500).json({ success: false, error: 'Failed to generate Telegram link' });
+        res.status(500).json({ success: false, error: 'Failed to create Telegram link' });
     }
 });
 

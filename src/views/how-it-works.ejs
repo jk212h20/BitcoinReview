@@ -23,25 +23,6 @@
                     <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">1</div>
                 </div>
                 <div>
-                    <h3 class="text-xl font-bold mb-2">Register for the Raffle</h3>
-                    <p class="text-gray-600 mb-4">
-                        Sign up with your email address. A Lightning address (or LNURL) is optional.
-                        No password needed - we keep it simple!
-                    </p>
-                    <ul class="text-gray-500 text-sm space-y-1">
-                        <li>✓ Your email is used to identify your review submissions and contact a winner</li>
-                        <li>✓ A Lightning address can make receiving a prize more convenient</li>
-                        <li>✓ You can opt out anytime via the link in your confirmation email</li>
-                    </ul>
-                </div>
-            </div>
-            
-            <!-- Step 2 -->
-            <div class="flex gap-6">
-                <div class="flex-shrink-0">
-                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">2</div>
-                </div>
-                <div>
                     <h3 class="text-xl font-bold mb-2">Pay with Bitcoin</h3>
                     <p class="text-gray-600 mb-4">
                         Visit a merchant in Roatan and pay with Bitcoin (Onchain or Lightning).
@@ -55,10 +36,10 @@
                 </div>
             </div>
             
-            <!-- Step 3 -->
+            <!-- Step 2 -->
             <div class="flex gap-6">
                 <div class="flex-shrink-0">
-                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">3</div>
+                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">2</div>
                 </div>
                 <div>
                     <h3 class="text-xl font-bold mb-2">Write a Google or Tripadvisor Review</h3>
@@ -79,10 +60,10 @@
                 </div>
             </div>
             
-            <!-- Step 4 -->
+            <!-- Step 3 -->
             <div class="flex gap-6">
                 <div class="flex-shrink-0">
-                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">4</div>
+                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">3</div>
                 </div>
                 <div>
                     <h3 class="text-xl font-bold mb-2">Submit Your Review</h3>
@@ -98,10 +79,10 @@
                 </div>
             </div>
             
-            <!-- Step 5 -->
+            <!-- Step 4 -->
             <div class="flex gap-6">
                 <div class="flex-shrink-0">
-                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">5</div>
+                    <div class="w-12 h-12 bg-bitcoin text-white rounded-full flex items-center justify-center text-xl font-bold">4</div>
                 </div>
                 <div>
                     <h3 class="text-xl font-bold mb-2">Win Bitcoin!</h3>
@@ -151,7 +132,7 @@
                     <div class="text-gray-500 text-sm">Blocks Away</div>
                 </div>
                 <div>
-                    <div class="text-2xl font-bold text-bitcoin">${raffleInfo.timeEstimate}</div>
+                    <div class="text-2xl font-bold text-bitcoin">${esc(raffleInfo.timeEstimate)}</div>
                     <div class="text-gray-500 text-sm">Estimated</div>
                 </div>
             </div>
@@ -215,11 +196,11 @@
     <div class="relative z-10 max-w-4xl mx-auto px-4 text-center">
         <h2 class="rr-display text-4xl mb-6">Ready to Get Started?</h2>
         <p class="text-lg mb-8 opacity-90">
-            Register now and start earning raffle entries with your Bitcoin reviews!
+            Pay with Bitcoin, write an honest review and submit the link to earn a raffle entry.
         </p>
         <div class="flex flex-col sm:flex-row gap-4 justify-center">
-            <a href="/#register" class="rr-display text-lg tracking-wider bg-burnt text-cream px-8 py-3 rounded-lg hover:brightness-110 transition shadow-lg">
-                Register Now
+            <a href="/submit" class="rr-display text-lg tracking-wider bg-burnt text-cream px-8 py-3 rounded-lg hover:brightness-110 transition shadow-lg">
+                Submit a Review
             </a>
             <a href="/merchants" class="rr-display text-lg tracking-wider border-2 border-cream px-8 py-3 rounded-lg hover:bg-cream/10 transition">
                 Find Merchants

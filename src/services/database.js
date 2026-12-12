@@ -373,25 +373,10 @@ function findOrCreateUser(email, lnurlAddress, optOutToken) {
     }
     
     if (user) {
-        // Update user with any new info
-        let updated = false;
-        if (email && !user.email) {
-            run(`UPDATE users SET email = ? WHERE id = ?`, [email, user.id]);
-            updated = true;
-        }
-        if (lnurlAddress && !user.lnurl_address) {
-            run(`UPDATE users SET lnurl_address = ? WHERE id = ?`, [lnurlAddress, user.id]);
-            updated = true;
-        }
-        // Also update lnurl if user had one but provided a new one
-        if (lnurlAddress && user.lnurl_address && lnurlAddress !== user.lnurl_address) {
-            run(`UPDATE users SET lnurl_address = ? WHERE id = ?`, [lnurlAddress, user.id]);
-            updated = true;
-        }
-        // Re-fetch if updated
-        if (updated) {
-            user = queryOne(`SELECT * FROM users WHERE id = ?`, [user.id]);
-        }
+        // Public submissions never edit an existing participant. Their email
+        // and payout details are not verified here, so letting a later
+        // submission overwrite them would let anyone who knows an email
+        // redirect that person's prize.
         return { user, created: false };
     }
     
@@ -714,6 +699,11 @@ function getAllRaffles() {
     `);
 }
 
+function getRaffleCount() {
+    const result = queryOne(`SELECT COUNT(*) as count FROM raffles`);
+    return result ? result.count : 0;
+}
+
 function getMostRecentlyReviewedMerchant() {
     return queryOne(`
         SELECT merchant_name, review_link, submitted_at
@@ -805,6 +795,57 @@ function deactivateAllDepositAddresses(type) {
 
 function markDepositReceived(id, amountSats) {
     run(`UPDATE deposit_addresses SET amount_received_sats = ?, received_at = datetime('now'), is_active = 0 WHERE id = ?`, [amountSats, id]);
+}
+
+/**
+ * Credit a deposit to the raffle fund exactly once.
+ *
+ * The status change and the fund increment happen in ONE transaction, and the
+ * status change only applies while the row is still unreceived. A second
+ * caller (an overlapping poll, the LND subscription, a retry) therefore finds
+ * nothing to change and adds nothing. A crash cannot leave a deposit marked
+ * received but missing from the fund, or the reverse.
+ *
+ * Returns { credited, fundSats }. credited is false when the deposit was
+ * already counted.
+ */
+function creditDeposit(id, amountSats) {
+    const amount = Math.max(0, parseInt(amountSats, 10) || 0);
+    const databaseBefore = db.export();
+    let transactionOpen = false;
+    try {
+        beginTransaction();
+        transactionOpen = true;
+        db.run(
+            `UPDATE deposit_addresses SET amount_received_sats = ?, received_at = datetime('now'), is_active = 0 WHERE id = ? AND received_at IS NULL`,
+            [amount, id]
+        );
+        const credited = db.getRowsModified() === 1;
+        let fundSats = parseInt(queryOne(`SELECT value FROM settings WHERE key = 'raffle_fund_sats'`)?.value || '0', 10) || 0;
+        if (credited && amount > 0) {
+            fundSats += amount;
+            db.run(
+                `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('raffle_fund_sats', ?, datetime('now'))`,
+                [String(fundSats)]
+            );
+        }
+        endTransaction('COMMIT');
+        transactionOpen = false;
+        if (credited) {
+            try {
+                saveDatabase();
+            } catch (error) {
+                db = new SQL.Database(databaseBefore);
+                throw error;
+            }
+        }
+        return { credited, fundSats };
+    } catch (error) {
+        if (transactionOpen) {
+            endTransaction('ROLLBACK');
+        }
+        throw error;
+    }
 }
 
 function getAllDepositAddresses() {
@@ -1113,6 +1154,7 @@ module.exports = {
     setRaffleWinnerEmailStatus,
     getUnpaidRaffles,
     getAllRaffles,
+    getRaffleCount,
     deleteRaffle,
     getMostRecentlyReviewedMerchant,
     getMostRecentlyReviewedMerchantByLocation,
@@ -1134,6 +1176,7 @@ module.exports = {
     deactivateDepositAddress,
     deactivateAllDepositAddresses,
     markDepositReceived,
+    creditDeposit,
     getAllDepositAddresses,
     getDepositAddressByAddress,
     getDepositAddressByPaymentHash,

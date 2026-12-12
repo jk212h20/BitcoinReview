@@ -13,6 +13,10 @@ const btcmap = require('../services/btcmap');
 const lightning = require('../services/lightning');
 const auth = require('../services/auth');
 const sponsors = require('../../sponsors.config');
+const seo = require('../services/seo');
+const allLocations = require('../../locations.config');
+
+const HOME_TITLE = 'Bitcoin Reviews Raffle: Review Roatan, Win Bitcoin';
 const payoutMode = require('../services/payout-mode');
 
 /**
@@ -27,13 +31,27 @@ function encodeLnurl(url) {
  * GET /
  * Landing page
  */
+// Crawler files
+router.get('/robots.txt', (req, res) => {
+    res.type('text/plain').send(seo.robotsTxt());
+});
+
+router.get('/sitemap.xml', (req, res) => {
+    res.type('application/xml').send(seo.sitemapXml(allLocations.filter(l => l.enabled !== false)));
+});
+
+// Browsers ask for /favicon.ico by default
+router.get('/favicon.ico', (req, res) => {
+    res.redirect(301, '/favicon-32.png');
+});
+
 router.get('/', async (req, res) => {
     try {
         const raffleInfo = await bitcoin.getRaffleInfo();
         const userCount = db.getUserCount();
         const ticketCount = db.countValidTicketsForBlock(raffleInfo.nextRaffleBlock);
         const latestRaffle = db.getLatestRaffle();
-        const allRaffles = db.getAllRaffles();
+        const totalRaffles = db.getRaffleCount();
         
         // Use cached deposit info (instant, no LND API call)
         const depositInfo = lightning.getDepositInfoCached();
@@ -43,12 +61,12 @@ router.get('/', async (req, res) => {
         const recentlyReviewedMerchant = db.getMostRecentlyReviewedMerchant();
         
         res.render('index', {
-            title: 'Reviews Raffle - Roatan',
+            title: HOME_TITLE,
             raffleInfo,
             userCount,
             ticketCount,
             latestRaffle,
-            totalRaffles: allRaffles.length,
+            totalRaffles,
             recentlyReviewedMerchant,
             sponsors,
             drawEstimateIso: raffleInfo ? new Date(Date.now() + raffleInfo.blocksUntilNext * 10 * 60 * 1000).toISOString() : null,
@@ -60,7 +78,7 @@ router.get('/', async (req, res) => {
     } catch (error) {
         console.error('Landing page error:', error);
         res.render('index', {
-            title: 'Reviews Raffle - Roatan',
+            title: HOME_TITLE,
             error: 'Failed to load raffle info',
             raffleInfo: null,
             userCount: 0,
@@ -98,7 +116,7 @@ router.get('/submit', async (req, res) => {
         }
         
         res.render('submit', {
-            title: 'Submit Review - Reviews Raffle',
+            title: 'Submit a Review, Enter the Raffle | Bitcoin Reviews Raffle',
             raffleInfo,
             merchants,
             donationAddress: depositInfo.onchainAddress || process.env.DONATION_ADDRESS || 'Not configured'
@@ -106,7 +124,7 @@ router.get('/submit', async (req, res) => {
     } catch (error) {
         console.error('Submit page error:', error);
         res.render('submit', {
-            title: 'Submit Review - Reviews Raffle',
+            title: 'Submit a Review, Enter the Raffle | Bitcoin Reviews Raffle',
             error: 'Failed to load page data',
             merchants: [],
             donationAddress: process.env.DONATION_ADDRESS || 'Not configured'
@@ -151,14 +169,14 @@ router.get('/merchants', async (req, res) => {
         });
 
         res.render('merchants', {
-            title: 'Bitcoin Merchants - Bay Islands',
+            title: 'Bitcoin Merchants on Roatan | Bitcoin Reviews Raffle',
             merchants: annotated,
             donationAddress: depositInfo.onchainAddress || process.env.DONATION_ADDRESS || 'Not configured'
         });
     } catch (error) {
         console.error('Merchants page error:', error);
         res.render('merchants', {
-            title: 'Bitcoin Merchants - Bay Islands',
+            title: 'Bitcoin Merchants on Roatan | Bitcoin Reviews Raffle',
             error: 'Failed to load merchants',
             merchants: [],
             donationAddress: process.env.DONATION_ADDRESS || 'Not configured'
@@ -177,14 +195,14 @@ router.get('/opt-out/:token', (req, res) => {
     
     if (!user) {
         return res.render('opt-out', {
-            title: 'Opt Out - Reviews Raffle',
+            title: 'Opt Out | Bitcoin Reviews Raffle',
             error: 'Invalid or expired opt-out link'
         });
     }
     
     if (!user.is_active) {
         return res.render('opt-out', {
-            title: 'Opt Out - Reviews Raffle',
+            title: 'Opt Out | Bitcoin Reviews Raffle',
             message: 'You have already been removed from the raffle.'
         });
     }
@@ -193,7 +211,7 @@ router.get('/opt-out/:token', (req, res) => {
     db.deactivateUser(token);
     
     res.render('opt-out', {
-        title: 'Opt Out - Reviews Raffle',
+        title: 'Opt Out | Bitcoin Reviews Raffle',
         message: 'You have been successfully removed from the Reviews Raffle. Sorry to see you go!'
     });
 });
@@ -212,7 +230,7 @@ router.get('/reviews', (req, res) => {
         const depositInfo = lightning.getDepositInfoCached();
         
         res.render('reviews', {
-            title: 'Reviews - Reviews Raffle',
+            title: 'Bitcoin Merchant Reviews | Bitcoin Reviews Raffle',
             reviews,
             featuredReviews,
             regularReviews,
@@ -221,7 +239,7 @@ router.get('/reviews', (req, res) => {
     } catch (error) {
         console.error('Reviews page error:', error);
         res.render('reviews', {
-            title: 'Reviews - Reviews Raffle',
+            title: 'Bitcoin Merchant Reviews | Bitcoin Reviews Raffle',
             error: 'Failed to load reviews',
             reviews: [],
             featuredReviews: [],
@@ -243,14 +261,14 @@ router.get('/raffles', (req, res) => {
         const depositInfo = lightning.getDepositInfoCached();
         
         res.render('raffles', {
-            title: 'Raffle History - Reviews Raffle',
+            title: 'Raffle Results and Winners | Bitcoin Reviews Raffle',
             raffles,
             donationAddress: depositInfo.onchainAddress || process.env.DONATION_ADDRESS || 'Not configured'
         });
     } catch (error) {
         console.error('Raffles page error:', error);
         res.render('raffles', {
-            title: 'Raffle History - Reviews Raffle',
+            title: 'Raffle Results and Winners | Bitcoin Reviews Raffle',
             error: 'Failed to load raffle history',
             raffles: [],
             donationAddress: process.env.DONATION_ADDRESS || 'Not configured'
@@ -270,13 +288,13 @@ router.get('/how-it-works', async (req, res) => {
         const depositInfo = lightning.getDepositInfoCached();
         
         res.render('how-it-works', {
-            title: 'How It Works - Reviews Raffle',
+            title: 'How the Bitcoin Reviews Raffle Works',
             raffleInfo,
             donationAddress: depositInfo.onchainAddress || process.env.DONATION_ADDRESS || 'Not configured'
         });
     } catch (error) {
         res.render('how-it-works', {
-            title: 'How It Works - Reviews Raffle',
+            title: 'How the Bitcoin Reviews Raffle Works',
             donationAddress: process.env.DONATION_ADDRESS || 'Not configured'
         });
     }
@@ -287,12 +305,14 @@ router.get('/how-it-works', async (req, res) => {
  * Claim page — winner sees QR code to withdraw prize via LNURL-withdraw
  */
 router.get('/claim/:token', (req, res) => {
+    // The URL is a bearer credential: never cache it, never leak it via Referer.
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     try {
         const { token } = req.params;
         const raffle = db.findRaffleByClaimToken(token);
         
         if (!raffle) {
-            return res.render('claim', {
+            return res.status(404).render('claim', {
                 title: 'Claim Prize - Reviews Raffle',
                 error: 'Invalid or unknown claim link',
                 raffle: null,

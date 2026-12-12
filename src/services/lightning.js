@@ -679,13 +679,13 @@ async function checkOnChainDeposits() {
                 // Mark received in DB
                 const dbAddr = db.getDepositAddressByAddress(depositCache.onchainAddress);
                 if (dbAddr && dbAddr.is_active) {
-                    db.markDepositReceived(dbAddr.id, amountSats);
-                    // Add to raffle fund
-                    const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
-                    db.setSetting('raffle_fund_sats', String(currentFund + amountSats));
-                    console.log(`🎯 Raffle fund updated: ${currentFund} + ${amountSats} = ${currentFund + amountSats} sats`);
-                    // Generate new address
-                    await generateOnChainAddress();
+                    // Mark received and add to the fund in one step; false if already counted
+                    const credit = db.creditDeposit(dbAddr.id, amountSats);
+                    if (credit.credited) {
+                        console.log(`🎯 Raffle fund updated: +${amountSats} = ${credit.fundSats} sats`);
+                        // Generate new address
+                        await generateOnChainAddress();
+                    }
                 }
                 break;
             }
@@ -725,10 +725,11 @@ async function checkStaticOnchainDeposits() {
             if (db.getDepositAddressByPaymentHash(tx.txid)) continue; // already credited
 
             const row = db.createDepositAddress(address, 'onchain_tx', null, tx.txid, 'on-chain donation');
-            db.markDepositReceived(row.id, amountSats);
-            const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
-            db.setSetting('raffle_fund_sats', String(currentFund + amountSats));
-            console.log(`💰 On-chain deposit credited: ${amountSats} sats (tx ${tx.txid.substring(0, 12)}...). Fund ${currentFund} -> ${currentFund + amountSats}`);
+            // Mark received and add to the fund in one step; false if already counted
+            const credit = db.creditDeposit(row.id, amountSats);
+            if (credit.credited) {
+                console.log(`💰 On-chain deposit credited: ${amountSats} sats (tx ${tx.txid.substring(0, 12)}...). Fund ${credit.fundSats - amountSats} -> ${credit.fundSats}`);
+            }
         }
     } catch (err) {
         console.warn('⚠️  Error checking on-chain deposits:', err.message);
@@ -781,18 +782,14 @@ async function checkLightningDeposits() {
                     const amountSats = looked.amountSats;
                     console.log(`⚡ Lightning deposit detected: ${amountSats} sats (invoice ${dbInvoice.payment_hash.substring(0, 12)}...)`);
                     
-                    // Mark received in DB
-                    db.markDepositReceived(dbInvoice.id, amountSats);
-                    
-                    // Add to raffle fund
-                    if (amountSats > 0) {
-                        const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
-                        db.setSetting('raffle_fund_sats', String(currentFund + amountSats));
-                        console.log(`🎯 Raffle fund updated: ${currentFund} + ${amountSats} = ${currentFund + amountSats} sats`);
+                    // Mark received and add to the fund in one step; false if already counted
+                    const credit = db.creditDeposit(dbInvoice.id, amountSats);
+                    if (credit.credited && amountSats > 0) {
+                        console.log(`🎯 Raffle fund updated: +${amountSats} = ${credit.fundSats} sats`);
                     }
                     
                     // If this was the cached zero-amount invoice, rotate it
-                    if (dbInvoice.payment_hash === depositCache.lightningPaymentHash) {
+                    if (credit.credited && dbInvoice.payment_hash === depositCache.lightningPaymentHash) {
                         await createDonationInvoice(0);
                     }
                 }
@@ -809,10 +806,19 @@ async function checkLightningDeposits() {
 /**
  * Poll for deposits (called on interval — fallback for missed subscription events)
  */
+let depositCheckRunning = false;
 async function checkForDeposits() {
-    await checkOnChainDeposits();
-    await checkLightningDeposits();
-    depositCache.lastChecked = Date.now();
+    // One poll at a time: a slow wallet must not stack up overlapping polls.
+    // (Crediting is also exactly-once in the database, this just avoids wasted calls.)
+    if (depositCheckRunning) return;
+    depositCheckRunning = true;
+    try {
+        await checkOnChainDeposits();
+        await checkLightningDeposits();
+        depositCache.lastChecked = Date.now();
+    } finally {
+        depositCheckRunning = false;
+    }
 }
 
 /**
@@ -830,14 +836,11 @@ async function handleSettledInvoice(settledInvoice) {
     
     console.log(`⚡ INSTANT: Lightning deposit detected: ${amountSats} sats (invoice ${paymentHash.substring(0, 12)}...)`);
     
-    // Mark received in DB
-    db.markDepositReceived(dbInvoice.id, amountSats);
-    
-    // Add to raffle fund
+    // Mark received and add to the fund in one step; false if already counted
+    const credit = db.creditDeposit(dbInvoice.id, amountSats);
+    if (!credit.credited) return;
     if (amountSats > 0) {
-        const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
-        db.setSetting('raffle_fund_sats', String(currentFund + amountSats));
-        console.log(`🎯 Raffle fund updated: ${currentFund} + ${amountSats} = ${currentFund + amountSats} sats`);
+        console.log(`🎯 Raffle fund updated: +${amountSats} = ${credit.fundSats} sats`);
     }
     
     // If this was the cached zero-amount invoice, rotate it
@@ -1015,12 +1018,12 @@ async function subscribeToTransactions() {
                                 const dbAddr = db.getDepositAddressByAddress(depositCache.onchainAddress);
                                 if (dbAddr && !dbAddr.received_at) {
                                     console.log(`💰 INSTANT: On-chain deposit detected: ${amountSats} sats to ${depositCache.onchainAddress}`);
-                                    db.markDepositReceived(dbAddr.id, amountSats);
-                                    const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
-                                    db.setSetting('raffle_fund_sats', String(currentFund + amountSats));
-                                    console.log(`🎯 Raffle fund updated: ${currentFund} + ${amountSats} = ${currentFund + amountSats} sats`);
-                                    // Generate new address
-                                    await generateOnChainAddress();
+                                    const credit = db.creditDeposit(dbAddr.id, amountSats);
+                                    if (credit.credited) {
+                                        console.log(`🎯 Raffle fund updated: +${amountSats} = ${credit.fundSats} sats`);
+                                        // Generate new address
+                                        await generateOnChainAddress();
+                                    }
                                 }
                             }
                         }

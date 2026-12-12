@@ -11,7 +11,7 @@
     <div class="max-w-6xl mx-auto px-4">
         ${typeof error !== 'undefined' && error ? `
         <div class="bg-red-100 text-red-700 p-4 rounded-lg mb-8">
-            ${error}
+            ${esc(error)}
         </div>
         ` : ''}
         
@@ -195,7 +195,7 @@
                 </div>
                 <div>
                     <div class="text-sm text-gray-500">Estimated Time</div>
-                    <div class="font-bold">${raffleInfo.timeEstimate}</div>
+                    <div class="font-bold">${esc(raffleInfo.timeEstimate)}</div>
                 </div>
             </div>
         </div>
@@ -217,19 +217,19 @@
                         '<h2 class="text-xl font-bold text-yellow-800 mb-1">⚡ Raffle Winner — Payment Needed</h2>' +
                         '<p class="text-yellow-700 text-sm mb-3">Block #' + unpaid.block_height.toLocaleString() + ' raffle has been committed. The winner is determined — ' + emailNote + '</p>' +
                         '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">' +
-                            '<div><span class="text-yellow-600">Winner:</span> <strong>' + (unpaid.email || 'Anonymous') + '</strong></div>' +
-                            '<div><span class="text-yellow-600">LN Address:</span> <strong>' + (unpaid.lnurl_address || 'None') + '</strong></div>' +
+                            '<div><span class="text-yellow-600">Winner:</span> <strong>' + esc(unpaid.email || 'Anonymous') + '</strong></div>' +
+                            '<div><span class="text-yellow-600">LN Address:</span> <strong>' + esc(unpaid.lnurl_address || 'None') + '</strong></div>' +
                             '<div><span class="text-yellow-600">Entries:</span> <strong>' + unpaid.total_tickets + '</strong></div>' +
                             '<div><span class="text-yellow-600">Prize:</span> <strong>' + (unpaid.prize_amount_sats ? unpaid.prize_amount_sats.toLocaleString() + ' sats' : 'Not set') + '</strong></div>' +
                         '</div>' +
-                        (claimUrl ? '<div class="mt-3 bg-white border border-yellow-200 rounded-lg p-2 text-xs text-yellow-900 break-all"><strong>Claim link:</strong> ' + claimUrl + '</div>' : '') +
+                        (claimUrl ? '<div class="mt-3 bg-white border border-yellow-200 rounded-lg p-2 text-xs text-yellow-900 break-all"><strong>Claim link:</strong> ' + esc(claimUrl) + '</div>' : '') +
                         '<div class="mt-3 bg-yellow-100 rounded-lg p-2 text-xs font-mono text-yellow-800 break-all">' +
-                            'Hash: ' + unpaid.block_hash + '<br>' +
+                            'Hash: ' + esc(unpaid.block_hash) + '<br>' +
                             'int(hash) mod ' + unpaid.total_tickets + ' = ' + unpaid.winning_index +
                         '</div>' +
                     '</div>' +
                     '<div class="flex flex-col gap-2">' +
-                        (claimUrl ? '<button onclick="copyText(\'' + claimUrl.replace(/'/g, '\\\'') + '\')" class="bg-bitcoin text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-bitcoin-dark transition whitespace-nowrap">Copy Claim Link</button>' : '') +
+                        (claimUrl ? '<button onclick="copyText(\'' + esc(claimUrl.replace(/\\/g, '\\\\').replace(/'/g, "\\'")) + '\')" class="bg-bitcoin text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-bitcoin-dark transition whitespace-nowrap">Copy Claim Link</button>' : '') +
                         (unpaid.lnurl_address ? '<button onclick="payUnpaidRaffle(' + unpaid.id + ', ' + (unpaid.prize_amount_sats || 0) + ')" class="bg-yellow-500 text-white px-6 py-3 rounded-lg font-bold hover:bg-yellow-600 transition whitespace-nowrap">⚡ Pay ' + (unpaid.prize_amount_sats ? unpaid.prize_amount_sats.toLocaleString() + ' sats' : 'Winner') + '</button>' : '') +
                         '<button onclick="markUnpaidRafflePaid(' + unpaid.id + ')" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-300 transition whitespace-nowrap">Mark as Paid Manually</button>' +
                     '</div>' +
@@ -677,8 +677,8 @@
                             <div class="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-gray-50" @click="open = !open">
                                 <div class="flex items-center gap-4 text-sm">
                                     <span class="font-mono text-gray-400">#${t.id}</span>
-                                    <span>${t.email || 'Anonymous'}</span>
-                                    <span class="text-gray-500">${t.merchant_name || '-'}</span>
+                                    <span>${esc(t.email || 'Anonymous')}</span>
+                                    <span class="text-gray-500">${esc(t.merchant_name || '-')}</span>
                                 </div>
                                 <div class="flex items-center gap-3">
                                     ${t.is_valid ? 
@@ -689,11 +689,11 @@
                             </div>
                             <div x-show="open" x-cloak class="border-t px-4 py-3 bg-gray-50 text-sm space-y-3">
                                 <div class="grid md:grid-cols-2 gap-3">
-                                    <div><span class="text-gray-500">Review Link:</span> <a href="${t.review_link}" target="_blank" class="text-bitcoin hover:underline break-all">${t.review_link}</a></div>
+                                    <div><span class="text-gray-500">Review Link:</span> <a href="${attrUrl(t.review_link) || '#'}" target="_blank" rel="noopener noreferrer nofollow ugc" class="text-bitcoin hover:underline break-all">${esc(t.review_link)}</a></div>
                                     <div><span class="text-gray-500">Raffle Block:</span> ${t.raffle_block}</div>
                                 </div>
-                                ${t.review_text ? '<div><span class="text-gray-500">Review Text:</span><div class="mt-1 p-2 bg-white rounded border text-gray-700">' + t.review_text.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</div></div>' : '<div class="text-gray-400 italic">No review text submitted</div>'}
-                                ${t.validation_reason ? '<div><span class="text-gray-500">Validation Reason:</span> ' + t.validation_reason + '</div>' : ''}
+                                ${t.review_text ? '<div><span class="text-gray-500">Review Text:</span><div class="mt-1 p-2 bg-white rounded border text-gray-700">' + esc(t.review_text) + '</div></div>' : '<div class="text-gray-400 italic">No review text submitted</div>'}
+                                ${t.validation_reason ? '<div><span class="text-gray-500">Validation Reason:</span> ' + esc(t.validation_reason) + '</div>' : ''}
                                 <div class="flex gap-2 pt-2">
                                     ${!t.is_valid ? '<button @click.stop="approveTicket(' + t.id + ')" class="bg-green-500 text-white px-3 py-1 rounded text-xs font-medium hover:bg-green-600">✓ Approve</button>' : ''}
                                     ${t.is_valid || !t.validation_reason ? '<button @click.stop="rejectTicket(' + t.id + ')" class="bg-red-500 text-white px-3 py-1 rounded text-xs font-medium hover:bg-red-600">✗ Reject</button>' : ''}
@@ -730,8 +730,8 @@
                                 users.slice(0, 50).map(u => `
                                 <tr class="border-b hover:bg-gray-50">
                                     <td class="py-2">${u.id}</td>
-                                    <td class="py-2">${u.email}</td>
-                                    <td class="py-2 max-w-xs truncate">${u.lnurl_address}</td>
+                                    <td class="py-2">${esc(u.email)}</td>
+                                    <td class="py-2 max-w-xs truncate">${esc(u.lnurl_address)}</td>
                                     <td class="py-2">${u.is_active ? '<span class="text-green-500">✓</span>' : '<span class="text-red-500">✗</span>'}</td>
                                     <td class="py-2">${new Date(u.created_at).toLocaleDateString()}</td>
                                 </tr>
@@ -764,11 +764,11 @@
                                 <tr class="border-b hover:bg-gray-50">
                                     <td class="py-2">#${r.block_height.toLocaleString()}</td>
                                     <td class="py-2">${r.total_tickets}</td>
-                                    <td class="py-2">${r.email || '-'}${r.manual_payout_address && !r.paid_at ? '<div class="text-xs text-green-700 mt-1">⚡ Pay to: <code>' + r.manual_payout_address + '</code></div>' : ''}</td>
+                                    <td class="py-2">${esc(r.email || '-')}${r.manual_payout_address && !r.paid_at ? '<div class="text-xs text-green-700 mt-1">⚡ Pay to: <code>' + esc(r.manual_payout_address) + '</code></div>' : ''}</td>
                                     <td class="py-2">${r.prize_amount_sats ? r.prize_amount_sats.toLocaleString() + ' sats' : '-'}</td>
                                     <td class="py-2">${r.claim_status === 'claimed' || r.paid_at ? '<span class="text-green-500">✓ Claimed</span>' : r.claim_status === 'expired' ? '<span class="text-gray-500">⏰ Expired</span>' : '<span class="text-yellow-500">⏳ Awaiting</span>'}</td>
                                     <td class="py-2 space-x-2">
-                                        ${r.claim_token ? '<a href="/claim/' + r.claim_token + '" target="_blank" class="text-bitcoin hover:underline text-xs">🔗 Claim Link</a>' : ''}
+                                        ${r.claim_token ? '<a href="/claim/' + encodeURIComponent(r.claim_token) + '" target="_blank" class="text-bitcoin hover:underline text-xs">🔗 Claim Link</a>' : ''}
                                         ${!r.paid_at ? `
                                         <button 
                                             @click="markPaid(${r.id})"
@@ -801,7 +801,7 @@
 function adminDashboard() {
     return {
         activeTab: 'tickets',
-        realRafflePreview: ${JSON.stringify(typeof realRafflePreview !== 'undefined' ? realRafflePreview : null)},
+        realRafflePreview: ${jsonForScript(typeof realRafflePreview !== 'undefined' ? realRafflePreview : null)},
         realRaffleLoading: false,
         realRaffleError: '',
         missedPeriods: [],

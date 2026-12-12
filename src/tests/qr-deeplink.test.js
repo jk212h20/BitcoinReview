@@ -39,6 +39,8 @@ function main() {
     tmpl,
     {
       title: 'Reviews Raffle',
+      seo: require('../services/seo'),
+      ...require('../services/html-escape').locals,
       onchainAddress: SAMPLE_ADDR,
       lightningInvoice: SAMPLE_BOLT11,
       raffleInfo: {
@@ -82,6 +84,8 @@ function main() {
   while ((m = re.exec(html)) !== null) {
     // Skip <script src="..."> with no body
     if (m[1].trim().length === 0) continue;
+    // Skip JSON-LD data blocks: they are JSON, not JavaScript
+    if (/type=["']application\/ld\+json["']/.test(m[0])) continue;
     scriptBlocks.push(m[1]);
   }
   check('at least one inline <script> block found', scriptBlocks.length >= 1,
