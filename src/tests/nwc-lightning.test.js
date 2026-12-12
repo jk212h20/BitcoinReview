@@ -267,11 +267,13 @@ async function main() {
     const addr = process.env.DONATION_ADDRESS;
     const originalFetch = global.fetch;
     const mempoolTxs = [
-        { txid: '1'.repeat(64), status: { confirmed: true }, vin: [{ prevout: { scriptpubkey_address: 'bc1qsomeoneelse' } }], vout: [{ scriptpubkey_address: addr, value: 4000 }, { scriptpubkey_address: 'bc1qchange', value: 99 }] },
+        { txid: '1'.repeat(64), status: { confirmed: true, block_height: 101 }, vin: [{ prevout: { scriptpubkey_address: 'bc1qsomeoneelse' } }], vout: [{ scriptpubkey_address: addr, value: 4000 }, { scriptpubkey_address: 'bc1qchange', value: 99 }] },
         { txid: '2'.repeat(64), status: { confirmed: false }, vin: [], vout: [{ scriptpubkey_address: addr, value: 7000 }] },
-        { txid: '3'.repeat(64), status: { confirmed: true }, vin: [{ prevout: { scriptpubkey_address: addr } }], vout: [{ scriptpubkey_address: addr, value: 9000 }] }
+        { txid: '3'.repeat(64), status: { confirmed: true, block_height: 101 }, vin: [{ prevout: { scriptpubkey_address: addr } }], vout: [{ scriptpubkey_address: addr, value: 9000 }] }
     ];
     global.fetch = async url => {
+        // The watcher counts donations from the chain tip at first sight (here block 100).
+        if (String(url).endsWith('/blocks/tip/height')) return { ok: true, status: 200, json: async () => 100 };
         assert.ok(String(url).includes(`/address/${addr}/txs`), String(url));
         return { ok: true, status: 200, json: async () => mempoolTxs };
     };
@@ -281,7 +283,7 @@ async function main() {
         await lightning.checkForDeposits();
         assert.strictEqual(parseInt(db.getSetting('raffle_fund_sats') || '0'), before + 4000);
         ok('a confirmed on-chain donation is credited once; unconfirmed and self-spend change are ignored');
-        mempoolTxs[1].status.confirmed = true;
+        mempoolTxs[1].status = { confirmed: true, block_height: 102 };
         await lightning.checkForDeposits();
         assert.strictEqual(parseInt(db.getSetting('raffle_fund_sats') || '0'), before + 11000);
         ok('the unconfirmed transaction is credited once it confirms');

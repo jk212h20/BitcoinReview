@@ -33,6 +33,7 @@ function useNwc() {
 // Invoices older than this cannot be open any more (the longest expiry we set is 30 days).
 const NWC_INVOICE_LOOKBACK_MS = 31 * 24 * 60 * 60 * 1000;
 const MEMPOOL_API = 'https://mempool.space/api';
+const DEPOSIT_MIN_CONFIRMATIONS = Math.max(0, parseInt(process.env.DEPOSIT_MIN_CONFIRMATIONS || '1', 10) || 0);
 
 // ── Site-scoped spending guard ──────────────────────────────────────────
 // The LND node is shared with other sites, so its channel balance is NOT
@@ -699,6 +700,41 @@ async function refreshDepositInfoIfNeeded() {
 /**
  * Check if the active on-chain address received funds; rotate if so
  */
+/**
+ * Sats an LND wallet transaction paid to one specific deposit address, or 0
+ * when it must not be credited (yet).
+ *
+ * A transaction is credited only when
+ *  - the wallet's net change is positive (outgoing and internal moves are not donations),
+ *  - it has the required confirmations (default 1; DEPOSIT_MIN_CONFIRMATIONS), and
+ *  - the amount can be attributed to this address: the sum of the outputs that
+ *    pay it (LND output_details), never the transaction total. Without
+ *    output_details only a transaction with this address as its single
+ *    destination is credited. Anything else is left for the operator.
+ */
+function incomingSatsToAddress(tx, address, minConfirmations = DEPOSIT_MIN_CONFIRMATIONS) {
+    if (!tx || !address) return 0;
+    const net = parseInt(tx.amount, 10) || 0;
+    if (net <= 0) return 0;
+    if ((parseInt(tx.num_confirmations, 10) || 0) < minConfirmations) return 0;
+    if (Array.isArray(tx.output_details) && tx.output_details.length > 0) {
+        const toAddress = tx.output_details
+            .filter(output => output && output.address === address)
+            .reduce((sum, output) => sum + (parseInt(output.amount, 10) || 0), 0);
+        return Math.max(0, Math.min(toAddress, net));
+    }
+    if (Array.isArray(tx.dest_addresses) && tx.dest_addresses.length === 1 && tx.dest_addresses[0] === address) {
+        return net;
+    }
+    if (Array.isArray(tx.dest_addresses) && tx.dest_addresses.includes(address)) {
+        console.warn(`⚠️  Transaction ${String(tx.tx_hash || '').substring(0, 12)}... pays ${address} together with other outputs and LND gave no output details; not credited automatically`);
+    }
+    return 0;
+}
+
+/**
+ * Check if the active on-chain address received funds; rotate if so
+ */
 async function checkOnChainDeposits() {
     if (useNwc()) return checkStaticOnchainDeposits();
     if (!depositCache.onchainAddress) return;
@@ -709,9 +745,8 @@ async function checkOnChainDeposits() {
         if (!txns.transactions) return;
         
         for (const tx of txns.transactions) {
-            if (!tx.dest_addresses) continue;
-            if (tx.dest_addresses.includes(depositCache.onchainAddress) && parseInt(tx.amount) > 0) {
-                const amountSats = parseInt(tx.amount);
+            const amountSats = incomingSatsToAddress(tx, depositCache.onchainAddress);
+            if (amountSats > 0) {
                 console.log(`💰 On-chain deposit detected: ${amountSats} sats to ${depositCache.onchainAddress}`);
                 
                 // Mark received in DB
@@ -733,25 +768,81 @@ async function checkOnChainDeposits() {
     }
 }
 
+const MEMPOOL_PAGE_SIZE = 25;       // confirmed transactions per mempool.space page
+const MEMPOOL_MAX_PAGES = 40;       // upper bound per check: 1000 transactions
+
+async function mempoolJson(path) {
+    const response = await fetch(`${MEMPOOL_API}${path}`, { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`mempool.space returned ${response.status}`);
+    return response.json();
+}
+
+/**
+ * Block height from which donations to the static address count. Fixed the
+ * first time the address is watched, so history from before this site used the
+ * address (or a re-used address) is never imported as a donation. A deployment
+ * that already credited transactions from this address keeps counting from the
+ * start. Set NWC_ONCHAIN_BASELINE_HEIGHT to choose another height.
+ */
+async function getStaticBaselineHeight(address) {
+    const key = `onchain_baseline_height:${address}`;
+    const stored = db.getSetting(key);
+    if (stored !== null && stored !== undefined && stored !== '') return parseInt(stored, 10) || 0;
+
+    let height;
+    const override = parseInt(process.env.NWC_ONCHAIN_BASELINE_HEIGHT || '', 10);
+    if (Number.isFinite(override) && override >= 0) {
+        height = override;
+    } else {
+        const alreadyCredited = (db.getAllDepositAddresses() || []).some(
+            row => row.type === 'onchain_tx' && row.address === address
+        );
+        height = alreadyCredited ? 0 : parseInt(await mempoolJson('/blocks/tip/height'), 10);
+    }
+    if (!Number.isFinite(height) || height < 0) throw new Error('Could not determine the on-chain baseline height');
+    db.setSetting(key, String(height));
+    console.log(`💰 Watching ${address} for on-chain donations from block ${height}`);
+    return height;
+}
+
+/**
+ * Every confirmed transaction of the address at or above baselineHeight,
+ * newest first, following mempool.space pagination (25 per page).
+ */
+async function listConfirmedTxs(address, baselineHeight) {
+    const result = [];
+    let page = await mempoolJson(`/address/${address}/txs`);
+    for (let pages = 0; pages < MEMPOOL_MAX_PAGES; pages++) {
+        if (!Array.isArray(page)) throw new Error('Unexpected mempool.space answer');
+        const confirmed = page.filter(tx => tx && tx.txid && tx.status && tx.status.confirmed);
+        let reachedBaseline = false;
+        for (const tx of confirmed) {
+            if ((tx.status.block_height || 0) < baselineHeight) { reachedBaseline = true; continue; }
+            result.push(tx);
+        }
+        if (reachedBaseline || confirmed.length < MEMPOOL_PAGE_SIZE) break;
+        const last = confirmed[confirmed.length - 1].txid;
+        page = await mempoolJson(`/address/${address}/txs/chain/${last}`);
+    }
+    return result;
+}
+
 /**
  * NWC mode: find payments to the static donation address through mempool.space.
- * Each confirmed transaction is credited once (its txid is stored in the
- * payment_hash column of a row of type 'onchain_tx'). A transaction that spends
- * from the address is skipped, so change sent back to it is not counted as a donation.
+ * Each confirmed transaction at or after the baseline height is credited once
+ * (its txid is stored in the payment_hash column of a row of type 'onchain_tx').
+ * A transaction that spends from the address is skipped, so change sent back to
+ * it is not counted as a donation. A row left uncredited by a crash is credited
+ * on the next pass.
  */
-async function checkStaticOnchainDeposits() {
-    const address = depositCache.onchainAddress;
+async function checkStaticOnchainDeposits(forAddress = null) {
+    const address = forAddress || depositCache.onchainAddress;
     if (!address) return;
     try {
-        const response = await fetch(`${MEMPOOL_API}/address/${address}/txs`, {
-            signal: AbortSignal.timeout(10000)
-        });
-        if (!response.ok) throw new Error(`mempool.space returned ${response.status}`);
-        const txs = await response.json();
-        if (!Array.isArray(txs)) return;
+        const baseline = await getStaticBaselineHeight(address);
+        const txs = await listConfirmedTxs(address, baseline);
 
         for (const tx of txs) {
-            if (!tx.txid || !tx.status || !tx.status.confirmed) continue;
             const spendsFromAddress = (tx.vin || []).some(
                 input => input.prevout && input.prevout.scriptpubkey_address === address
             );
@@ -760,9 +851,10 @@ async function checkStaticOnchainDeposits() {
                 .filter(output => output.scriptpubkey_address === address)
                 .reduce((sum, output) => sum + (output.value || 0), 0);
             if (amountSats <= 0) continue;
-            if (db.getDepositAddressByPaymentHash(tx.txid)) continue; // already credited
 
-            const row = db.createDepositAddress(address, 'onchain_tx', null, tx.txid, 'on-chain donation');
+            let row = db.getDepositAddressByPaymentHash(tx.txid);
+            if (row && row.received_at) continue; // already credited
+            if (!row) row = db.createDepositAddress(address, 'onchain_tx', null, tx.txid, 'on-chain donation');
             // Mark received and add to the fund in one step; false if already counted
             const credit = db.creditDeposit(row.id, amountSats);
             if (credit.credited) {
@@ -1047,22 +1139,18 @@ async function subscribeToTransactions() {
                     const event = JSON.parse(trimmed);
                     const tx = event.result || event;
                     
-                    // Check if this transaction involves our tracked deposit address
-                    if (tx.dest_addresses && depositCache.onchainAddress) {
-                        if (tx.dest_addresses.includes(depositCache.onchainAddress)) {
-                            const amountSats = Math.abs(parseInt(tx.amount || '0'));
-                            if (amountSats > 0) {
-                                // Check if we already credited this
-                                const dbAddr = db.getDepositAddressByAddress(depositCache.onchainAddress);
-                                if (dbAddr && !dbAddr.received_at) {
-                                    console.log(`💰 INSTANT: On-chain deposit detected: ${amountSats} sats to ${depositCache.onchainAddress}`);
-                                    const credit = db.creditDeposit(dbAddr.id, amountSats);
-                                    if (credit.credited) {
-                                        console.log(`🎯 Raffle fund updated: +${amountSats} = ${credit.fundSats} sats`);
-                                        // Generate new address
-                                        await generateOnChainAddress();
-                                    }
-                                }
+                    // The stream reports a transaction when it appears and again when it
+                    // confirms. Only the confirmed event (or the poll) credits it.
+                    const amountSats = incomingSatsToAddress(tx, depositCache.onchainAddress);
+                    if (amountSats > 0) {
+                        const dbAddr = db.getDepositAddressByAddress(depositCache.onchainAddress);
+                        if (dbAddr && !dbAddr.received_at) {
+                            console.log(`💰 On-chain deposit confirmed: ${amountSats} sats to ${depositCache.onchainAddress}`);
+                            const credit = db.creditDeposit(dbAddr.id, amountSats);
+                            if (credit.credited) {
+                                console.log(`🎯 Raffle fund updated: +${amountSats} = ${credit.fundSats} sats`);
+                                // Generate new address
+                                await generateOnChainAddress();
                             }
                         }
                     }
@@ -1126,6 +1214,9 @@ module.exports = {
     resolveLightningAddress,
     requestInvoice,
     assertInvoiceMatches,
+    incomingSatsToAddress,
+    listConfirmedTxs,
+    checkStaticOnchainDeposits,
     payLightningAddress,
     isConfigured,
     getSiteAvailableSats,

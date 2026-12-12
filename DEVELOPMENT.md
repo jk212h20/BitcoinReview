@@ -83,6 +83,8 @@ npm run build
 | `NWC_URL` | Nostr Wallet Connect link from the wallet (treat as a password) | With the `nwc` backend |
 | `DONATION_ADDRESS` | On-chain donation address. Required with `nwc`, which cannot make addresses | With `nwc`, recommended otherwise |
 | `PAYOUT_MODE` | `auto` (default): winners claim with a QR code and the site pays. `manual`: the site never sends money, the winner leaves a Lightning address and the admin pays by hand and presses Mark Paid. A receive-only NWC connection is enough. Any other value counts as `manual` | No |
+| `DEPOSIT_MIN_CONFIRMATIONS` | Confirmations before an on-chain donation counts (default `1`) | No |
+| `NWC_ONCHAIN_BASELINE_HEIGHT` | NWC mode: first block height whose donations to `DONATION_ADDRESS` count. Default: the chain tip when the address is first watched, so older history is never imported | No |
 | `AUTO_PAY_ENABLED`, `DEFAULT_PRIZE_SATS` | Automatic payout switch and default prize | No |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_APPROVE_TOKEN` | Admin alerts and one-tap approve links | No |
 
