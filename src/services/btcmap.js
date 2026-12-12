@@ -5,8 +5,9 @@
 
 const BTCMAP_API = 'https://api.btcmap.org/v2';
 
-// Hard timeout for the (large) elements download. Override via env for tests.
-const FETCH_TIMEOUT_MS = Number(process.env.BTCMAP_FETCH_TIMEOUT_MS) || 15000;
+// Hard timeout for the (large, about 40 MB) elements download. 90 s because a slow link
+// needs more than 15 s; a timeout leaves the merchant list empty. Override via env for tests.
+const FETCH_TIMEOUT_MS = Number(process.env.BTCMAP_FETCH_TIMEOUT_MS) || 90000;
 
 // Cache for merchants (refresh every hour)
 let merchantCache = null;
