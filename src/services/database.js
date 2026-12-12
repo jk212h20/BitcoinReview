@@ -783,6 +783,57 @@ function markDepositReceived(id, amountSats) {
     run(`UPDATE deposit_addresses SET amount_received_sats = ?, received_at = datetime('now'), is_active = 0 WHERE id = ?`, [amountSats, id]);
 }
 
+/**
+ * Credit a deposit to the raffle fund exactly once.
+ *
+ * The status change and the fund increment happen in ONE transaction, and the
+ * status change only applies while the row is still unreceived. A second
+ * caller (an overlapping poll, the LND subscription, a retry) therefore finds
+ * nothing to change and adds nothing. A crash cannot leave a deposit marked
+ * received but missing from the fund, or the reverse.
+ *
+ * Returns { credited, fundSats }. credited is false when the deposit was
+ * already counted.
+ */
+function creditDeposit(id, amountSats) {
+    const amount = Math.max(0, parseInt(amountSats, 10) || 0);
+    const databaseBefore = db.export();
+    let transactionOpen = false;
+    try {
+        beginTransaction();
+        transactionOpen = true;
+        db.run(
+            `UPDATE deposit_addresses SET amount_received_sats = ?, received_at = datetime('now'), is_active = 0 WHERE id = ? AND received_at IS NULL`,
+            [amount, id]
+        );
+        const credited = db.getRowsModified() === 1;
+        let fundSats = parseInt(queryOne(`SELECT value FROM settings WHERE key = 'raffle_fund_sats'`)?.value || '0', 10) || 0;
+        if (credited && amount > 0) {
+            fundSats += amount;
+            db.run(
+                `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('raffle_fund_sats', ?, datetime('now'))`,
+                [String(fundSats)]
+            );
+        }
+        endTransaction('COMMIT');
+        transactionOpen = false;
+        if (credited) {
+            try {
+                saveDatabase();
+            } catch (error) {
+                db = new SQL.Database(databaseBefore);
+                throw error;
+            }
+        }
+        return { credited, fundSats };
+    } catch (error) {
+        if (transactionOpen) {
+            endTransaction('ROLLBACK');
+        }
+        throw error;
+    }
+}
+
 function getAllDepositAddresses() {
     return query(`SELECT * FROM deposit_addresses ORDER BY created_at DESC`);
 }
@@ -1076,6 +1127,7 @@ module.exports = {
     deactivateDepositAddress,
     deactivateAllDepositAddresses,
     markDepositReceived,
+    creditDeposit,
     getAllDepositAddresses,
     getDepositAddressByAddress,
     getDepositAddressByPaymentHash,
