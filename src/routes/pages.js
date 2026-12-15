@@ -377,24 +377,16 @@ router.get('/claim/:token', (req, res) => {
 
 /**
  * GET /admin/review/:id
- * Quick-review page for a single ticket (used by Telegram "View" link)
- * Auth sources accepted (in order):
- *   1. Valid admin session cookie (HttpOnly signed)
- *   2. TELEGRAM_APPROVE_TOKEN via ?token= (Telegram links)
- * A password in the URL is not accepted.
+ * Quick-review page for a single ticket (the link in the new-review email alert).
+ * Login only: a valid admin session cookie (HttpOnly signed). Nothing in the URL
+ * (no token, no password) opens it.
  */
 router.get('/admin/review/:id', (req, res) => {
     const { id } = req.params;
-    const token = req.query.token;
 
-    const hasCookie = auth.hasValidSession(req);
-    const isTokenAuth = !!(process.env.TELEGRAM_APPROVE_TOKEN && typeof token === 'string'
-        && token.length === process.env.TELEGRAM_APPROVE_TOKEN.length
-        && require('crypto').timingSafeEqual(Buffer.from(token), Buffer.from(process.env.TELEGRAM_APPROVE_TOKEN)));
+    const isAdmin = auth.hasValidSession(req);
 
-    const isAdmin = hasCookie;
-
-    if (!isAdmin && !isTokenAuth) {
+    if (!isAdmin) {
         return res.render('admin-login', {
             title: 'Admin Login - Reviews Raffle',
             next: `/admin/review/${encodeURIComponent(id)}`
@@ -412,7 +404,6 @@ router.get('/admin/review/:id', (req, res) => {
         res.render('admin-review', {
             title: `Review #${id} - Admin`,
             ticket,
-            approveToken: isTokenAuth ? process.env.TELEGRAM_APPROVE_TOKEN : '',
             isAdminAuth: isAdmin,
             baseUrl: process.env.BASE_URL || ''
         });

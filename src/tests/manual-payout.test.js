@@ -1,6 +1,6 @@
 // Manual payout mode (PAYOUT_MODE=manual): the site never sends money.
 //   - LNURL-withdraw routes refuse, payInvoice is never reached
-//   - the winner leaves a Lightning address, the admin is alerted
+//   - the winner leaves a Lightning address, the admin is alerted by email (no address in it)
 //   - Mark Paid closes the claim as 'claimed'
 //   - a receive-only NWC connection is enough
 // Run with: node src/tests/manual-payout.test.js
@@ -15,10 +15,12 @@ const path = require('path');
 const databasePath = path.join(os.tmpdir(), `bitcoin-review-manual-${process.pid}-${Date.now()}.db`);
 process.env.DATABASE_PATH = databasePath;
 process.env.PAYOUT_MODE = 'manual';
+process.env.ADMIN_ALERT_EMAILS = ['ops', 'admin.example.test'].join('@');
+process.env.BASE_URL = 'https://raffle.example.test';
 
 const db = require('../services/database');
 const lightning = require('../services/lightning');
-const telegram = require('../services/telegram');
+const email = require('../services/email');
 const payoutMode = require('../services/payout-mode');
 const nwc = require('../services/lightning-nwc');
 const apiRoutes = require('../routes/api');
@@ -90,7 +92,7 @@ async function main() {
     lightning.payInvoice = async () => { payCalls += 1; return { payment_hash: 'x' }; };
     lightning.decodePayReq = async () => ({ num_satoshis: '100' });
     const alerts = [];
-    telegram.notifyManualPayoutRequest = async (raffle, address) => { alerts.push({ block: raffle.block_height, address }); };
+    email.sendEmail = async (to, subject, html, text) => { alerts.push({ to, subject, text, html }); return { success: true, messageId: 'm' }; };
 
     const app = express();
     app.use(express.json());
@@ -128,11 +130,19 @@ async function main() {
             assert.strictEqual(ok.headers['cache-control'], 'no-store');
             assert.strictEqual(ok.headers['referrer-policy'], 'no-referrer');
         });
-        check('admin alert sent once with the address', () => { assert.strictEqual(alerts.length, 1); assert.strictEqual(alerts[0].address, addr('winner', 'wallet.com')); });
+        check('admin email alert sent once, without the address', () => {
+            assert.strictEqual(alerts.length, 1);
+            assert.deepStrictEqual(alerts[0].to, [process.env.ADMIN_ALERT_EMAILS]);
+            assert.ok(alerts[0].text.includes('https://raffle.example.test/admin'));
+            assert.ok(!(alerts[0].subject + alerts[0].text + alerts[0].html).includes('wallet.com'));
+            assert.ok(!(alerts[0].text + alerts[0].html).includes('manual-token'));
+        });
         check('claim is still pending (nothing paid)', () => { assert.strictEqual(row.claim_status, 'pending'); assert.ok(!row.paid_at); });
 
         const fix = await call(port, 'POST', '/api/claim/manual-token/manual-payout', { lightningAddress: addr('winner2', 'wallet.com') });
         check('winner can correct the address while unpaid', () => { assert.strictEqual(fix.status, 200); assert.strictEqual(db.findRaffleByClaimToken('manual-token').manual_payout_address, addr('winner2', 'wallet.com')); });
+        await new Promise(r => setTimeout(r, 20));
+        check('a correction does not send a second alert for the same raffle', () => assert.strictEqual(alerts.length, 1));
 
         // expiry must not strip a winner who already asked
         db.setSetting('raffle_fund_sats', '100');

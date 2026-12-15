@@ -75,30 +75,6 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
             <div class="text-4xl mb-4">🎉</div>
             <p class="text-green-800 text-lg font-medium" x-text="successMessage"></p>
 
-            <!-- Telegram connect — shown AFTER successful submission (if not already linked) -->
-            <div class="mt-6" x-show="!telegramLinked">
-                <div x-show="telegramEmailSent" x-cloak class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-left max-w-sm mx-auto text-sm text-gray-700">
-                    📧 Check your inbox. We sent a link to connect Telegram. Open it on the device where you use Telegram, then press Start.
-                </div>
-                <div x-show="!telegramEmailSent" class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-left max-w-sm mx-auto">
-                    <div class="text-sm font-semibold text-gray-700 mb-2">📱 Get notified on Telegram</div>
-                    <p class="text-xs text-gray-600 mb-3">Want instant notifications if you win? Connect your Telegram in seconds — no extra info needed.</p>
-                    <button
-                        type="button"
-                        @click="connectTelegram()"
-                        class="inline-flex items-center gap-2 bg-[#2AABEE] hover:bg-[#229ED9] text-white text-sm font-medium px-4 py-2 rounded-lg transition"
-                    >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
-                        Connect Telegram
-                    </button>
-                </div>
-            </div>
-
-            <!-- Already linked -->
-            <div x-show="telegramLinked" x-cloak class="mt-4">
-                <span class="inline-flex items-center gap-1 text-green-700 text-sm">✅ Telegram connected — you'll get win notifications there too!</span>
-            </div>
-
             <button @click="resetForm()" class="mt-6 bg-bitcoin text-white px-6 py-2 rounded-lg font-bold hover:bg-bitcoin-dark transition">Submit another review</button>
         </div>
 
@@ -217,18 +193,11 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
                     type="email"
                     id="email"
                     x-model="email"
-                    @blur="checkTelegramStatus()"
                     required
                     placeholder="you@example.com"
                     class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-bitcoin focus:border-bitcoin outline-none transition"
                 >
                 <p class="text-xs text-gray-500 mt-1">So we can notify you if you win the raffle</p>
-            </div>
-
-            <!-- Telegram status badge (only shows for returning users who already linked) -->
-            <div x-show="telegramLinked" x-cloak class="flex items-center gap-2 text-green-700 text-sm bg-green-50 border border-green-200 rounded-lg px-4 py-3">
-                <span>✅</span>
-                <span>Telegram connected — you'll get win notifications there too!</span>
             </div>
 
             <!-- Submit Buttons -->
@@ -242,20 +211,6 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
                     <span x-show="!loading">Submit Review</span>
                     <span x-show="loading" x-cloak>Submitting...</span>
                 </button>
-
-                <!-- Secondary: Submit & Connect Telegram (hidden if already linked) -->
-                <button
-                    x-show="!telegramLinked"
-                    type="button"
-                    @click="submitAndConnectTelegram()"
-                    :disabled="loading || !reviewLink.trim() || !email.trim() || !merchantName.trim()"
-                    class="w-full inline-flex items-center justify-center gap-2 bg-[#2AABEE] hover:bg-[#229ED9] text-white font-bold py-3 px-6 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
-                    <span x-show="!loading">Submit & Connect Telegram</span>
-                    <span x-show="loading" x-cloak>Submitting...</span>
-                </button>
-                <p x-show="!telegramLinked" class="text-xs text-gray-500 text-center">Get instant Telegram notifications if you win 📱</p>
             </div>
         </form>
 
@@ -454,10 +409,6 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
             successMessage: '',
             error: '',
 
-            // Telegram linking state
-            telegramLinked: false,
-            telegramEmailSent: false,
-
             init() {
                 var self = this;
                 window._setMerchantName = function(name) { self.merchantName = name; };
@@ -479,51 +430,6 @@ var timeEst = typeof raffleInfo !== 'undefined' && raffleInfo && raffleInfo.bloc
                         this.classList.add('border-gray-300');
                     }
                 });
-
-                // Check Telegram status on load if email is pre-filled
-                if (this.email.trim()) {
-                    this.checkTelegramStatus();
-                }
-            },
-
-            /** Check if this email already has Telegram linked (single check, no polling) */
-            async checkTelegramStatus() {
-                if (!this.email.trim()) return;
-                try {
-                    const resp = await fetch('/api/telegram/link-status?email=' + encodeURIComponent(this.email.trim()));
-                    const data = await resp.json();
-                    if (data.success && data.linked) {
-                        this.telegramLinked = true;
-                    }
-                } catch (e) { /* silently fail */ }
-            },
-
-            /** Generate a deep link PIN and open Telegram (no polling — fire and forget) */
-            async connectTelegram() {
-                if (!this.email.trim()) return;
-                try {
-                    const resp = await fetch('/api/telegram/link', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email: this.email.trim() })
-                    });
-                    const data = await resp.json();
-                    if (data.success) {
-                        this.telegramEmailSent = true;
-                    }
-                } catch (e) {
-                    console.error('Telegram connect error:', e);
-                }
-            },
-
-            /** Submit the review first, then open Telegram deep link */
-            async submitAndConnectTelegram() {
-                // Run normal submit first
-                await this.doSubmit();
-                // If submission succeeded, open Telegram link
-                if (this.success && !this.telegramLinked) {
-                    this.connectTelegram();
-                }
             },
 
             async doSubmit() {

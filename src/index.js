@@ -17,14 +17,13 @@ const anthropic = require('./services/anthropic');
 const bitcoin = require('./services/bitcoin');
 const btcmap = require('./services/btcmap');
 const lightning = require('./services/lightning');
-const telegram = require('./services/telegram');
+const adminAlerts = require('./services/admin-alerts');
 const raffleService = require('./services/raffle');
 
 // Import routes
 const apiRoutes = require('./routes/api');
 const adminRoutes = require('./routes/admin');
 const pageRoutes = require('./routes/pages');
-const telegramLink = require('./services/telegram-link');
 const locationRoutes = require('./routes/location');
 const allLocationConfigs = require('../locations.config');
 const locations = allLocationConfigs.filter(loc => loc.enabled !== false);
@@ -65,7 +64,7 @@ app.set('view cache', true);  // Cache compiled EJS templates in production
 // hit only in-memory cache or a single SQLite read — they're cheap.
 //
 // What's left under the limiter: write endpoints (/api/submit,
-// /api/generate-invoice, /api/telegram/link, etc.) — exactly the surface
+// /api/generate-invoice, etc.) — exactly the surface
 // where abuse actually hurts.
 const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -169,183 +168,6 @@ app.use('/api/admin', adminRoutes);
 app.use('/', locationRoutes);  // /:slug/* location mini-sites (before pageRoutes)
 app.use('/', pageRoutes);      // / root pages (default location)
 
-// Telegram webhook — handles bot messages and invite link flow
-if (!process.env.TELEGRAM_WEBHOOK_SECRET) {
-    console.warn('⚠️  TELEGRAM_WEBHOOK_SECRET is not set: /telegram/webhook accepts unsigned updates. Register the webhook with secret_token and set this variable.');
-}
-app.post('/telegram/webhook', express.json(), async (req, res) => {
-    // Telegram sends the secret chosen at setWebhook (secret_token) in this header.
-    if (!telegramLink.verifyWebhookSecret(req.get('X-Telegram-Bot-Api-Secret-Token'), process.env.TELEGRAM_WEBHOOK_SECRET)) {
-        return res.sendStatus(401);
-    }
-    res.sendStatus(200); // Ack immediately once the sender is verified
-    try {
-        const update = req.body;
-
-        // Handle inline button callbacks (e.g. unsubscribe button)
-        if (update.callback_query) {
-            const cb = update.callback_query;
-            const cbChatId = String(cb.message.chat.id);
-            const data = cb.data || '';
-            const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-
-            if (data.startsWith('unsub_')) {
-                const targetId = data.replace('unsub_', '');
-                if (targetId === cbChatId) {
-                    // Remove from extra chats
-                    const extraRaw = db.getSetting('extra_telegram_chats') || '';
-                    const extra = extraRaw.split(',').map(s => s.trim()).filter(Boolean).filter(id => id !== cbChatId);
-                    db.setSetting('extra_telegram_chats', extra.join(','));
-
-                    // Answer the callback (removes loading spinner)
-                    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/answerCallbackQuery`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ callback_query_id: cb.id, text: 'Removed ✓' })
-                    });
-
-                    // Edit the original message to confirm
-                    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            chat_id: cbChatId,
-                            message_id: cb.message.message_id,
-                            text: `🔕 *Done* — you've been removed from Reviews Raffle admin notifications.\n\nYou can be re-added by the admin at any time.`,
-                            parse_mode: 'Markdown'
-                        })
-                    });
-                }
-            }
-            return;
-        }
-
-        const msg = update.message || update.edited_message;
-        if (!msg) return;
-        const chatId = String(msg.chat.id);
-        const text = (msg.text || '').trim();
-        const firstName = msg.from?.first_name || '';
-
-        // Handle /start command (may include invite PIN or notify link PIN)
-        if (text.startsWith('/start')) {
-            const payload = text.split(' ')[1] || '';
-
-            // ── Player notification linking: /start notify_<PIN> ──
-            if (payload.startsWith('notify_')) {
-                const pin = payload.replace('notify_', '');
-                const pendingRaw = db.getSetting('telegram_link_pins') || '{}';
-                let pending = {};
-                try { pending = JSON.parse(pendingRaw); } catch(e) {}
-
-                if (pending[pin] && pending[pin].expires > Date.now()) {
-                    const linkEmail = pending[pin].email;
-                    
-                    // Find user by email
-                    const user = db.findUserByEmail(linkEmail);
-                    if (user) {
-                        // Check if already linked
-                        if (user.telegram_chat_id === chatId) {
-                            await telegram.sendMessage(chatId,
-                                `✅ <b>Already connected${firstName ? ', ' + firstName : ''}!</b>\n\nYour Telegram is linked to <code>${telegramLink.escapeHtml(linkEmail)}</code>.\n\nYou'll receive raffle win notifications here. 🎉`
-                            );
-                        } else {
-                            // Save the chat ID to the user record
-                            db.setUserTelegramChatId(user.id, chatId);
-                            
-                            // Remove used PIN
-                            delete pending[pin];
-                            db.setSetting('telegram_link_pins', JSON.stringify(pending));
-                            
-                            await telegram.sendMessage(chatId,
-                                `✅ <b>Telegram connected${firstName ? ', ' + firstName : ''}!</b>\n\n📧 Linked to: <code>${telegramLink.escapeHtml(linkEmail)}</code>\n\nIf you win a raffle, you'll get a notification right here with your claim link! 🎰⚡\n\nYou can close this chat and go back to the review form.`
-                            );
-                            
-                            console.log(`📱 Telegram linked: ${linkEmail} → chat ${chatId}`);
-                        }
-                    } else {
-                        // User doesn't exist yet — they need to submit a review first
-                        // But we can still store the link for when they do
-                        // For now, just tell them to submit first
-                        await telegram.sendMessage(chatId,
-                            `⚠️ No account found for <code>${telegramLink.escapeHtml(linkEmail)}</code>.\n\nPlease submit your review first, then connect Telegram.`
-                        );
-                    }
-                } else {
-                    await telegram.sendMessage(chatId,
-                        `👋 Hi${firstName ? ' ' + firstName : ''}!\n\nThis link has expired. Go back to the review form and click "Connect Telegram" again to get a fresh link.`
-                    );
-                }
-                return;
-            }
-
-            // ── Admin invite: /start <PIN> (no prefix) ──
-            const pin = payload;
-
-            if (pin) {
-                // Validate invite PIN against stored pending invites
-                const pendingRaw = db.getSetting('telegram_invite_pins') || '{}';
-                let pending = {};
-                try { pending = JSON.parse(pendingRaw); } catch(e) {}
-
-                if (pending[pin] && pending[pin].expires > Date.now()) {
-                    // Valid PIN — check if already registered
-                    const extraRaw = db.getSetting('extra_telegram_chats') || '';
-                    const extra = extraRaw.split(',').map(s => s.trim()).filter(Boolean);
-                    const alreadyAdmin = extra.includes(chatId) || chatId === process.env.TELEGRAM_CHAT_ID;
-
-                    if (alreadyAdmin) {
-                        // Already registered — tell them and offer unsubscribe button
-                        const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-                        await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                chat_id: chatId,
-                                text: `ℹ️ *You're already signed up for admin alerts${firstName ? ', ' + firstName : ''}!*\n\nYou currently receive Reviews Raffle notifications.\n\nWould you like to stop receiving them?`,
-                                parse_mode: 'Markdown',
-                                reply_markup: {
-                                    inline_keyboard: [[
-                                        { text: '🔕 Stop notifications', callback_data: `unsub_${chatId}` }
-                                    ]]
-                                }
-                            })
-                        });
-                        return;
-                    }
-
-                    extra.push(chatId);
-                    db.setSetting('extra_telegram_chats', extra.join(','));
-
-                    // Remove used PIN
-                    delete pending[pin];
-                    db.setSetting('telegram_invite_pins', JSON.stringify(pending));
-
-                    await telegram.sendMessage(chatId,
-                        `✅ <b>Welcome${firstName ? ', ' + firstName : ''}!</b>\n\nYou've been added as a Reviews Raffle admin.\n\nYou'll now receive notifications for new reviews and raffle events.\n\nYour chat ID: <code>${chatId}</code>`
-                    );
-                } else {
-                    // Invalid or expired PIN — just reply with chat ID
-                    await telegram.sendMessage(chatId,
-                        `👋 Hi${firstName ? ' ' + firstName : ''}!\n\nThis invite link is invalid or has expired.\n\nAsk the admin to generate a new one.`, 'HTML'
-                    );
-                }
-            } else {
-                // Plain /start with no PIN — reply with chat ID
-                await telegram.sendMessage(chatId,
-                    `👋 Hi${firstName ? ' ' + firstName : ''}!\n\nYour Telegram chat ID is:\n<code>${chatId}</code>\n\nShare this with the Reviews Raffle admin to receive notifications.`
-                );
-            }
-        } else {
-            // Any other message — reply with chat ID
-            await telegram.sendMessage(chatId,
-                `👋 Hi${firstName ? ' ' + firstName : ''}!\n\nYour Telegram chat ID is:\n<code>${chatId}</code>\n\nShare this with the Reviews Raffle admin to receive notifications.`
-            );
-        }
-    } catch (e) {
-        console.error('Telegram webhook error:', e.message);
-    }
-});
-
 // Error handling middleware
 app.use((err, req, res, next) => {
     console.error('Error:', err);
@@ -397,13 +219,12 @@ async function startServer() {
         }
     }, 60 * 1000);
 
-    // Raffle events + Telegram delivery every 5 minutes
+    // Raffle events + retry of undelivered admin email alerts every 5 minutes
     setInterval(async () => {
-        // Deliver any held Telegram notifications (quiet hours ended)
         try {
-            await telegram.deliverPendingNotifications(db);
+            await adminAlerts.retryQueued();
         } catch (err) {
-            console.warn('Telegram delivery check error:', err.message);
+            console.warn('Admin alert retry error:', err.message);
         }
 
         // Raffle watcher: check for 144-block warning + block mined event
@@ -416,6 +237,7 @@ async function startServer() {
 
     // Run raffle watcher once on startup too (catches up if server was down)
     setTimeout(async () => {
+        try { await adminAlerts.retryQueued(); } catch (e) { console.warn('Startup admin alert retry error:', e.message); }
         try { await checkRaffleEvents(); } catch (e) { console.warn('Startup raffle check error:', e.message); }
     }, 15 * 1000); // 15s after startup (caches warm in the background by then)
     
@@ -483,7 +305,11 @@ async function checkRaffleEvents() {
     ) {
         console.log(`⏰ Raffle warning: ~${blocksUntilNext} blocks until block #${nextRaffleBlock}`);
         db.setSetting('raffle_warning_sent_block', String(nextRaffleBlock));
-        await telegram.notifyRaffleWarning(nextRaffleBlock, approvedTickets, db);
+        await adminAlerts.notify('warning', {
+            block: nextRaffleBlock,
+            tickets: approvedTickets,
+            auto: db.getSetting('raffle_auto_trigger') === 'true'
+        });
     }
 
     // ── 2. Latest mined raffle block: draw it (auto mode) or alert the admin ──
@@ -496,19 +322,16 @@ async function checkRaffleEvents() {
         outcome = await raffleService.autoDrawIfDue();
     } catch (err) {
         const failedBlock = bitcoin.getCurrentRaffleBlock(currentHeight);
-        await alertAdminOnce(`draw-error:${failedBlock}`,
-            `❌ <b>Raffle draw failed</b> for block #${failedBlock.toLocaleString()}\n\n${err.message}\n\nRetrying every 5 minutes. You can also run it manually: ${process.env.BASE_URL || ''}/admin`);
+        await adminAlerts.notify('draw-error', { block: failedBlock });
         throw err;
     }
 
     if (outcome.action === 'committed') {
         db.setSetting('raffle_block_notified', String(outcome.block));
     } else if (outcome.action === 'manual_due') {
-        await alertAdminOnce(`manual-due:${outcome.block}`,
-            `🎰 <b>Raffle block #${outcome.block.toLocaleString()} is mined</b>\n\n${outcome.tickets} approved ticket(s). Draw mode is <b>manual</b>, so nothing was drawn.\nRun it at ${process.env.BASE_URL || ''}/admin`);
+        await adminAlerts.notify('manual-due', { block: outcome.block, tickets: outcome.tickets });
     } else if (outcome.action === 'no_prize') {
-        await alertAdminOnce(`no-prize:${outcome.block}`,
-            `⚠️ <b>Raffle block #${outcome.block.toLocaleString()} is mined</b> with ${outcome.tickets} approved ticket(s), but the prize pool is empty, so no draw ran. Top up the pool and run it from ${process.env.BASE_URL || ''}/admin`);
+        await adminAlerts.notify('no-prize', { block: outcome.block, tickets: outcome.tickets });
     }
 
     // ── 3. Periods that ended without a draw but still hold approved tickets ──
@@ -517,103 +340,7 @@ async function checkRaffleEvents() {
     const latestBlock = bitcoin.getCurrentRaffleBlock(currentHeight);
     const missed = (await raffleService.getMissedPeriods()).filter(period => period.block !== latestBlock);
     for (const period of missed) {
-        await alertAdminOnce(`missed:${period.block}`,
-            `📭 <b>Undrawn raffle period</b>\n\nBlock #${period.block.toLocaleString()} was mined with ${period.approvedTickets} approved ticket(s) but no raffle ran.\nDecide whether to run a catch-up draw (it spends half of the pool): ${process.env.BASE_URL || ''}/admin`);
-    }
-}
-
-/**
- * Send an admin Telegram alert once per key (kept in settings, last 50 keys),
- * so a 5-minute watcher does not repeat itself.
- */
-async function alertAdminOnce(key, message) {
-    let sent = [];
-    try { sent = JSON.parse(db.getSetting('raffle_alerts_sent') || '[]'); } catch (e) { sent = []; }
-    if (sent.includes(key)) return;
-    sent.push(key);
-    db.setSetting('raffle_alerts_sent', JSON.stringify(sent.slice(-50)));
-    for (const chatId of telegram.getAdminChatIds(db)) {
-        try { await telegram.sendMessage(chatId, message); }
-        catch (err) { console.error('Admin alert failed:', err.message); }
-    }
-}
-
-/**
- * Commit raffle result for a given block height.
- * ALWAYS called when the raffle block is mined — the result is deterministic.
- * The `autoPay` flag controls whether payment is also sent automatically.
- */
-async function commitRaffleResult(blockHeight, autoPay) {
-    try {
-        const { v4: uuidv4 } = require('uuid');
-        const blockHash = await bitcoin.getBlockHash(blockHeight);
-        const tickets = db.getValidTicketsForBlock(blockHeight);
-
-        if (tickets.length === 0) {
-            console.log(`⚠️ Raffle block #${blockHeight}: no valid tickets — raffle skipped.`);
-            const chatIds = telegram.getAdminChatIds(db);
-            for (const chatId of chatIds) {
-                await telegram.sendMessage(chatId, `⚠️ <b>Raffle block #${blockHeight} mined</b>\n\nNo approved tickets in the pool — raffle skipped.`);
-            }
-            return;
-        }
-
-        const winnerIndex = bitcoin.selectWinnerIndex(blockHash, tickets.length);
-        const winningTicket = tickets[winnerIndex];
-        
-        // Prize = 50% of the raffle fund (the other 50% carries over to the next raffle)
-        const currentFund = parseInt(db.getSetting('raffle_fund_sats') || '0');
-        const prizeSats = Math.floor(currentFund / 2);
-        const claimToken = uuidv4();
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-        
-        const raffle = db.createRaffle(
-            blockHeight, blockHash, tickets.length, winnerIndex, winningTicket.id, prizeSats || null,
-            prizeSats > 0 ? currentFund : undefined,
-            claimToken,
-            expiresAt
-        );
-
-        if (prizeSats > 0) {
-            console.log(`🎯 Raffle fund: ${currentFund} - ${prizeSats} (prize) = ${currentFund - prizeSats} sats remaining`);
-        }
-
-        console.log(`🎰 Raffle committed! Block #${blockHeight}, hash: ${blockHash.substring(0, 16)}..., winner index: ${winnerIndex}/${tickets.length}, ticket #${winningTicket.id}`);
-        console.log(`🔗 Claim link created (block #${blockHeight})`);
-
-        // Notify via Telegram (always — include claim link for admin)
-        await telegram.notifyRaffleResult(
-            { block_height: blockHeight, total_tickets: tickets.length, prize_amount_sats: prizeSats },
-            winningTicket,
-            db
-        );
-
-        // Send winner email with claim link (LNURL-withdraw)
-        if (winningTicket.email) {
-            email.sendWinnerEmail(
-                winningTicket.email, prizeSats, claimToken, blockHeight
-            ).catch(err => console.error('Winner claim email error:', err));
-        }
-
-        // Send winner Telegram notification (if they linked their Telegram)
-        if (winningTicket.email) {
-            const winnerUser = db.findUserByEmail(winningTicket.email);
-            if (winnerUser && winnerUser.telegram_chat_id) {
-                telegram.notifyWinner(winnerUser.telegram_chat_id, prizeSats, claimToken, blockHeight)
-                    .catch(err => console.error('Winner Telegram notification error:', err));
-            }
-        }
-
-        console.log(`📧 Claim link sent to winner. Prize will be paid when they scan the QR code.`);
-    } catch (err) {
-        console.error('Raffle commit error:', err.message);
-        // Notify admin of the failure
-        try {
-            const chatIds = telegram.getAdminChatIds(db);
-            for (const chatId of chatIds) {
-                await telegram.sendMessage(chatId, `❌ <b>Raffle commit FAILED</b> for block #${blockHeight}\n\nError: ${err.message}\n\nPlease run manually: ${process.env.BASE_URL}/admin`);
-            }
-        } catch (e) {}
+        await adminAlerts.notify('missed', { block: period.block, tickets: period.approvedTickets });
     }
 }
 

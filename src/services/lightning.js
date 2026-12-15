@@ -554,7 +554,7 @@ function ensureStaticOnchainAddress() {
 /**
  * Create a Lightning invoice (zero-amount or specified amount) and track in DB
  * Zero-amount donation invoices get 30-day expiry (no volatility concern for donations).
- * Custom-amount invoices get 7-day expiry.
+ * LND custom-amount invoices get 7-day expiry; NWC uses one hour for wallet compatibility.
  */
 async function createDonationInvoice(amountSats = 0, memo = 'Donation to Reviews Raffle') {
     if (useNwc()) {
@@ -563,7 +563,7 @@ async function createDonationInvoice(amountSats = 0, memo = 'Donation to Reviews
             err.code = 'NWC_AMOUNT_REQUIRED';
             throw err;
         }
-        const { bolt11, paymentHash } = await nwc.makeInvoice(amountSats, memo, 604800);
+        const { bolt11, paymentHash } = await nwc.makeInvoice(amountSats, memo, 3600);
         db.createDepositAddress(bolt11, 'lightning', bolt11, paymentHash, `${memo} (${amountSats} sats)`);
         console.log(`⚡ Created ${amountSats} sat Lightning invoice (NWC)`);
         return { bolt11, paymentHash };

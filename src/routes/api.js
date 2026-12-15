@@ -12,8 +12,7 @@ const bitcoin = require('../services/bitcoin');
 const btcmap = require('../services/btcmap');
 const lightning = require('../services/lightning');
 const anthropic = require('../services/anthropic');
-const telegram = require('../services/telegram');
-const telegramLink = require('../services/telegram-link');
+const adminAlerts = require('../services/admin-alerts');
 const payoutMode = require('../services/payout-mode');
 const price = require('../services/price');
 const { validateReviewLink } = require('../services/review-links');
@@ -182,10 +181,9 @@ router.post('/submit', async (req, res) => {
             
             ticketCreated = true;
             
-            // Send Telegram notification to admin (non-blocking)
-            const createdTicket = db.getTicketById(ticket.id);
-            telegram.notifyNewReview(createdTicket || { id: ticket.id, review_link: cleanReview, review_text: cleanReviewText, merchant_name: null }, user, db).catch(err => {
-                console.error('Failed to send Telegram notification:', err);
+            // Email the admin alert address (non-blocking; failures are retried by the watcher)
+            adminAlerts.notify('review', { ticketId: ticket.id, merchant: cleanMerchantName }).catch(err => {
+                console.error('Failed to raise admin review alert:', err && err.message);
             });
         }
         
@@ -690,7 +688,7 @@ router.get('/lnurl/withdraw/:token/callback', async (req, res) => {
 /**
  * POST /api/claim/:token/manual-payout
  * Manual payout mode: the winner leaves a Lightning address. The claim stays
- * pending, the admin gets a Telegram alert, pays from their own wallet and
+ * pending, the admin gets an email alert, pays from their own wallet and
  * presses "Mark Paid". The claim token is the credential, as for the QR claim.
  * Body: { lightningAddress }
  */
@@ -716,8 +714,13 @@ router.post('/claim/:token/manual-payout', async (req, res) => {
         if (!result.changed) {
             return res.status(409).json({ success: false, error: 'This prize can no longer be changed (' + result.reason + ')' });
         }
-        telegram.notifyManualPayoutRequest(raffle, address, db).catch(err => {
-            console.error('Manual payout alert failed:', err.message);
+        // The alert carries no address: the admin reads it in the dashboard.
+        adminAlerts.notify('manual-payout', {
+            raffleId: raffle.id,
+            block: raffle.block_height,
+            prizeSats: raffle.prize_amount_sats
+        }).catch(err => {
+            console.error('Manual payout alert failed:', err && err.message);
         });
         console.log(`💸 Manual payout requested for raffle block ${raffle.block_height}`);
         res.json({ success: true, message: 'Thanks! We will send your prize to this address.' });
@@ -745,76 +748,6 @@ router.get('/claim/:token/status', (req, res) => {
         });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to check status' });
-    }
-});
-
-// ============================================================
-// Telegram notification linking for players
-// ============================================================
-
-/**
- * POST /api/telegram/link
- * Body: { email }
- * Email-verified: a one-time Telegram deep link is sent to the participant's
- * own inbox, never returned to the caller. Opening it proves control of the
- * address, so nobody can attach their Telegram to someone else's email.
- * The answer is identical whether or not the email is known.
- */
-router.post('/telegram/link', async (req, res) => {
-    try {
-        const raw = req.body && req.body.email;
-        if (typeof raw !== 'string' || !raw.trim()) {
-            return res.status(400).json({ success: false, error: 'Email is required' });
-        }
-        const cleanEmail = raw.trim().toLowerCase();
-
-        const user = db.findUserByEmail(cleanEmail);
-        if (user) {
-            const pin = telegramLink.createPin(db, cleanEmail);
-            if (pin) {
-                const deepLink = telegramLink.deepLinkFor(pin);
-                const subject = 'Connect Telegram to Reviews Raffle';
-                const html = `<p>Open this link on the device where you use Telegram, then press Start:</p><p><a href="${deepLink}">${deepLink}</a></p><p>The link works once and expires in 30 minutes. If you did not ask for it, ignore this email.</p>`;
-                const text = `Open this link on the device where you use Telegram, then press Start:\n${deepLink}\n\nThe link works once and expires in 30 minutes. If you did not ask for it, ignore this email.`;
-                email.sendEmail(cleanEmail, subject, html, text).catch(err => {
-                    console.error('Telegram link email failed:', err.message);
-                });
-            }
-        }
-
-        res.json({
-            success: true,
-            emailSent: true,
-            message: 'If this email has a submitted review, we sent it a link to connect Telegram. Open it from your inbox.'
-        });
-    } catch (error) {
-        console.error('Telegram link error:', error);
-        res.status(500).json({ success: false, error: 'Failed to create Telegram link' });
-    }
-});
-
-/**
- * GET /api/telegram/link-status?email=user@example.com
- * Check if a user's email has Telegram linked.
- * Used by the submit form to poll for connection status.
- */
-router.get('/telegram/link-status', (req, res) => {
-    try {
-        const { email: userEmail } = req.query;
-        
-        if (!userEmail || !userEmail.trim()) {
-            return res.json({ success: true, linked: false });
-        }
-        
-        const chatId = db.getUserTelegramStatus(userEmail.trim().toLowerCase());
-        
-        res.json({
-            success: true,
-            linked: !!chatId
-        });
-    } catch (error) {
-        console.error('Telegram link status error:', error);
-        res.json({ success: true, linked: false });
     }
 });
 

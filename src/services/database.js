@@ -185,7 +185,8 @@ async function initializeDatabase() {
         // Column already exists — that's fine
     }
 
-    // Add telegram_chat_id column to users table (for player win notifications via Telegram)
+    // Historic column from the retired Telegram player linking. Kept so existing databases and
+    // old rows stay valid; nothing reads or writes it any more.
     try {
         db.run(`ALTER TABLE users ADD COLUMN telegram_chat_id TEXT`);
         console.log('✅ Added telegram_chat_id column to users');
@@ -260,8 +261,6 @@ async function initializeDatabase() {
         ['raffle_commit_mode', 'auto'],          // 'auto' draws when the adjustment block is mined; 'manual' waits for the admin button (an alert is sent)
         ['raffle_warning_sent_block', '0'],      // block number of last sent 144-warning
         ['raffle_block_notified', '0'],          // block number of last block-mined notification
-        ['extra_telegram_chats', ''],            // comma-separated extra admin chat IDs
-        ['pending_telegram_message', ''],        // queued message held during quiet hours
         ['raffle_fund_sats', '0']               // dedicated raffle prize pool balance (sats)
     ];
     for (const [key, value] of defaultSettings) {
@@ -417,22 +416,6 @@ function getAllUsers() {
 function getUserCount() {
     const result = queryOne(`SELECT COUNT(*) as count FROM users WHERE is_active = 1`);
     return result ? result.count : 0;
-}
-
-/**
- * Set telegram_chat_id on a user record (for win notifications via Telegram)
- */
-function setUserTelegramChatId(userId, chatId) {
-    run(`UPDATE users SET telegram_chat_id = ? WHERE id = ?`, [chatId, userId]);
-}
-
-/**
- * Check if an email has Telegram linked (returns chat ID or null)
- */
-function getUserTelegramStatus(email) {
-    if (!email) return null;
-    const user = queryOne(`SELECT telegram_chat_id FROM users WHERE email = ? AND is_active = 1`, [email]);
-    return user ? user.telegram_chat_id : null;
 }
 
 // Ticket functions
@@ -1123,8 +1106,6 @@ module.exports = {
     findOrCreateUser,
     findUserByOptOutToken,
     deactivateUser,
-    setUserTelegramChatId,
-    getUserTelegramStatus,
     getAllUsers,
     getUserCount,
     

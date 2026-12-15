@@ -1,7 +1,7 @@
 // Admin request safety and claim states, through a real Express app:
 // cookie-authenticated mutations must come from this site; a password in the
-// URL no longer logs in; password change ends other sessions; Telegram quick
-// links and the opt-out link do nothing on GET; claim pages tell the truth.
+// URL no longer logs in; password change ends other sessions; the opt-out
+// link does nothing on GET; claim pages tell the truth.
 // Run with: node src/tests/admin-csrf.test.js
 
 const assert = require('assert');
@@ -14,7 +14,6 @@ const express = require('express');
 const databasePath = path.join(os.tmpdir(), `bitcoin-review-csrf-${process.pid}-${Date.now()}.db`);
 process.env.DATABASE_PATH = databasePath;
 process.env.ADMIN_PASSWORD = 'correct horse battery staple';
-process.env.TELEGRAM_APPROVE_TOKEN = 'approve-token-for-the-test-0123456789';
 process.env.BASE_URL = 'https://raffle.example.test';
 
 const db = require('../services/database');
@@ -116,25 +115,11 @@ async function main() {
         for (let i = 0; i < 12; i++) last = (await call('/api/admin/login', json({ password: 'nope-' + i }))).status;
         check('repeated failed logins are rate limited', last === 429, 'last status ' + last);
 
-        // --- Telegram quick links
+        // --- a ticket for the claim-state checks below (one-tap approval links are retired)
         const user = db.createUser('quick@example.test', null, 'optout-token-quick-0001');
         const ticket = db.createTicket(user.id || user, 'https://maps.app.goo.gl/abc', null, '<b>Bad</b> Cafe', 1, 1, 1, 'roatan');
         const ticketId = ticket.id || ticket;
-        const tok = encodeURIComponent(process.env.TELEGRAM_APPROVE_TOKEN);
-        const pending = () => db.getTicketById(ticketId);
-        r = await call(`/api/admin/tickets/${ticketId}/quick-approve?token=${tok}`);
-        let html = await r.text();
-        check('GET quick-approve shows a confirmation and changes nothing', r.status === 200 && /<form method="POST"/.test(html) && pending().is_valid !== 1);
-        check('merchant name is escaped on the confirmation page', !html.includes('<b>Bad</b>') && html.includes('&lt;b&gt;Bad&lt;/b&gt;'));
-        r = await call(`/api/admin/tickets/${ticketId}/quick-approve?token=wrong`);
-        check('GET with a wrong token is refused', r.status === 401);
-        r = await call(`/api/admin/tickets/${ticketId}/quick-approve`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'token=wrong' });
-        check('POST with a wrong token is refused and changes nothing', r.status === 401 && pending().is_valid !== 1);
-        r = await call(`/api/admin/tickets/${ticketId}/quick-approve`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'token=' + tok });
-        html = await r.text();
-        check('POST with the token approves', r.status === 200 && pending().is_valid === 1 && !html.includes('<b>Bad</b>'));
-        r = await call(`/api/admin/tickets/${ticketId}/quick-reject`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: process.env.TELEGRAM_APPROVE_TOKEN }) });
-        check('POST quick-reject takes a JSON body token', r.status === 200 && pending().is_valid === 0);
+        let html;
 
         // --- opt-out link
         const optUser = db.createUser('leave@example.test', null, 'optout-token-leave-0002');

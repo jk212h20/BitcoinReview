@@ -8,7 +8,6 @@ const rafflePath = path.join(ROOT, 'src', 'services', 'raffle.js');
 const dbPath = path.join(ROOT, 'src', 'services', 'database.js');
 const bitcoinPath = path.join(ROOT, 'src', 'services', 'bitcoin.js');
 const emailPath = path.join(ROOT, 'src', 'services', 'email.js');
-const telegramPath = path.join(ROOT, 'src', 'services', 'telegram.js');
 
 function injectMock(resolvedPath, exports) {
     require.cache[resolvedPath] = {
@@ -59,7 +58,6 @@ function load({ mode = 'auto', fund = 100000, latestTickets = 3, height = 941000
     injectMock(dbPath, db);
     injectMock(bitcoinPath, bitcoin);
     injectMock(emailPath, { async sendWinnerEmail() { return { success: true, messageId: 'm' }; } });
-    injectMock(telegramPath, { notifyRaffleResult: () => Promise.resolve(), notifyWinner: () => Promise.resolve() });
     return { raffle: require(rafflePath), state };
 }
 

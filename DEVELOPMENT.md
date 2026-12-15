@@ -11,7 +11,7 @@ The human-facing overview lives in [README.md](README.md). This file is for peop
 - **Merchant data:** [BTCMap](https://btcmap.org) API
 - **Prize delivery:** Lightning claim links (LNURL-withdraw), paid by an LND node or a Nostr Wallet Connect (NWC) wallet such as Alby Hub
 - **Email:** Resend, when configured
-- **Notifications:** Telegram bot for admin alerts, when configured
+- **Notifications:** admin alert emails through Resend (`ADMIN_ALERT_EMAILS`), when configured
 - **Hosting:** Railway, deployed from `main`
 
 ## Project layout
@@ -20,7 +20,7 @@ The human-facing overview lives in [README.md](README.md). This file is for peop
 | --- | --- |
 | `src/index.js` | App entry: middleware, routes, and the 5-minute watcher (`checkRaffleEvents()`) |
 | `src/routes/` | `pages.js` (HTML pages), `api.js` (JSON API), `admin.js` (admin panel and actions), `location.js` (per-location mini-sites) |
-| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js` (LND backend and shared payment logic), `lightning-nwc.js` (NWC backend), `database.js`, `email.js`, `telegram.js`, `price.js`, `anthropic.js`, `auth.js` |
+| `src/services/` | `raffle.js` (draw logic), `bitcoin.js`, `btcmap.js`, `lightning.js` (LND backend and shared payment logic), `lightning-nwc.js` (NWC backend), `database.js`, `email.js`, `admin-alerts.js` (admin alert emails), `price.js`, `anthropic.js`, `auth.js` |
 | `src/views/` | EJS templates. `layout.ejs` holds the shared head, header, footer and the Open Graph tags |
 | `src/tests/` | Plain Node test files, run by `npm test` |
 | `public/` | Static files: built CSS, fonts, images (`public/images/rr-*.webp` is the parrot artwork) |
@@ -41,7 +41,7 @@ npm run dev
 
 Set at least `ADMIN_PASSWORD` in `.env`. Never commit `.env`, production credentials, database files or payment-provider tokens.
 
-Locally the Lightning node and Telegram bot are not configured, so the pages work but deposits, payouts and alerts do not. A scratch database is easiest for testing:
+Locally the Lightning node and email alerts are not configured, so the pages work but deposits, payouts and alerts do not. A scratch database is easiest for testing:
 
 ```bash
 DATABASE_PATH=./data/test.db PORT=3000 BASE_URL=http://localhost:3000 node src/index.js
@@ -86,13 +86,13 @@ npm run build
 | `DEPOSIT_MIN_CONFIRMATIONS` | Confirmations before an on-chain donation counts (default `1`) | No |
 | `NWC_ONCHAIN_BASELINE_HEIGHT` | NWC mode: first block height whose donations to `DONATION_ADDRESS` count. Default: the chain tip when the address is first watched, so older history is never imported | No |
 | `AUTO_PAY_ENABLED`, `DEFAULT_PRIZE_SATS` | Automatic payout switch and default prize | No |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_APPROVE_TOKEN` | Admin alerts and one-tap approve links | No |
+| `ADMIN_ALERT_EMAILS` | Comma-separated admin alert addresses (max 5); needs `RESEND_API_KEY`. No alerts without it | No |
 
 See `.env.example` for the full set. Production values belong in Railway variables, not in GitHub or local files.
 
 ## How a raffle runs
 
-1. A visitor submits a review. It waits for approval. The default is manual review in the admin panel, with a Telegram quick-approve link (the link opens a confirmation page; only its button decides). An optional AI check helps but does not replace the moderator.
+1. A visitor submits a review. It waits for approval. The default is manual review in the admin panel, with an email alert that links to the login-only review page. An optional AI check helps but does not replace the moderator.
 2. Approved tickets join the raffle for the next difficulty-adjustment block (every 2,016 blocks).
 3. The watcher (`checkRaffleEvents()` in `src/index.js`) runs every 5 minutes. It warns the admin 144 blocks before a draw.
 4. When the adjustment block is mined, the draw runs. The default mode is `auto`. In `manual` mode (setting `raffle_commit_mode`) it only alerts the admin, who runs the draw from the panel.
