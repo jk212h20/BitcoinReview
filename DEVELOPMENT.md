@@ -77,7 +77,9 @@ npm run build
 | `ADMIN_PASSWORD` | Admin dashboard password | Yes |
 | `BASE_URL` | Public base URL, used in claim links | Yes in production |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Enables the AI review-assistance tool | No |
-| `RESEND_API_KEY`, `EMAIL_FROM` | Winner email notifications | No, but recommended |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP transport for all email (registration, winner, admin alerts). Used when `SMTP_HOST` is set; port `465` (default) is implicit TLS, `587` STARTTLS. Railway allows outbound SMTP on the Pro plan only. Incomplete settings stop sending instead of faking success | No, but recommended |
+| `RESEND_API_KEY` | Resend HTTP API, used only when `SMTP_HOST` is not set. Needs a sender domain verified in Resend | No |
+| `EMAIL_FROM`, `EMAIL_REPLY_TO` | Sender (must be allowed by the transport; with SMTP, the mailbox itself) and optional reply address | With any transport |
 | `LIGHTNING_BACKEND` | `lnd` or `nwc`. Without it: `nwc` when only `NWC_URL` is set, otherwise `lnd` | No |
 | `LND_REST_URL`, `LND_MACAROON` | LND node used to create invoices and pay claims | With the `lnd` backend |
 | `NWC_URL` | Nostr Wallet Connect link from the wallet (treat as a password) | With the `nwc` backend |
@@ -86,7 +88,7 @@ npm run build
 | `DEPOSIT_MIN_CONFIRMATIONS` | Confirmations before an on-chain donation counts (default `1`) | No |
 | `NWC_ONCHAIN_BASELINE_HEIGHT` | NWC mode: first block height whose donations to `DONATION_ADDRESS` count. Default: the chain tip when the address is first watched, so older history is never imported | No |
 | `AUTO_PAY_ENABLED`, `DEFAULT_PRIZE_SATS` | Automatic payout switch and default prize | No |
-| `ADMIN_ALERT_EMAILS` | Comma-separated admin alert addresses (max 5); needs `RESEND_API_KEY`. No alerts without it | No |
+| `ADMIN_ALERT_EMAILS` | Comma-separated admin alert addresses (max 5); needs a working email transport (SMTP or Resend). No alerts without it | No |
 
 See `.env.example` for the full set. Production values belong in Railway variables, not in GitHub or local files.
 

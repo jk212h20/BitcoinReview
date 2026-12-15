@@ -1,18 +1,54 @@
 /**
- * Email service using Resend
- * https://resend.com/docs
+ * Email service.
+ *
+ * Transport, in this order:
+ *   1. SMTP when SMTP_HOST is set (SMTP_PORT default 465 = implicit TLS, 587 = STARTTLS,
+ *      SMTP_USER, SMTP_PASS). Production sends through the raffle mailbox on the
+ *      bitcoinroatan.info cPanel host. Railway allows outbound SMTP on the Pro plan only.
+ *   2. Resend HTTP API when RESEND_API_KEY is set.
+ *   3. Neither: dev mode, the message is only logged.
+ * EMAIL_FROM is the sender; with SMTP and no EMAIL_FROM the SMTP login is used.
+ * EMAIL_REPLY_TO (optional) is where replies go.
  */
 
 const { Resend } = require('resend');
 
 let resend = null;
+let smtp = null;
+let smtpBroken = false;
 
 /**
  * Initialize email service
  */
 function initializeEmail() {
+    resend = null;
+    smtp = null;
+    smtpBroken = false;
+
+    if (process.env.SMTP_HOST) {
+        const port = parseInt(process.env.SMTP_PORT || '465', 10);
+        if (!process.env.SMTP_USER || !process.env.SMTP_PASS || !Number.isInteger(port)) {
+            // Configured but incomplete: refuse to send rather than pretend (dev mode reports success).
+            smtpBroken = true;
+            console.warn('⚠️  SMTP_HOST is set but SMTP_USER, SMTP_PASS or SMTP_PORT is missing or invalid: email is NOT sent');
+            return;
+        }
+        smtp = require('nodemailer').createTransport({
+            host: process.env.SMTP_HOST,
+            port,
+            secure: port === 465,
+            requireTLS: port !== 465,
+            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+            connectionTimeout: 20000,
+            greetingTimeout: 20000,
+            socketTimeout: 30000
+        });
+        console.log(`✅ Email service initialized (SMTP ${process.env.SMTP_HOST}:${port})`);
+        return;
+    }
+
     if (!process.env.RESEND_API_KEY) {
-        console.log('⚠️  Email service not configured (RESEND_API_KEY missing)');
+        console.log('⚠️  Email service not configured (SMTP_HOST and RESEND_API_KEY missing)');
         return;
     }
     
@@ -182,12 +218,38 @@ Thank you for supporting Bitcoin adoption in Roatan! 🌴⚡
 }
 
 /**
- * Generic send email function using Resend API.
+ * Generic send function (SMTP, Resend, or dev log; see initializeEmail).
  * `to` may be one address or an array. options.redactRecipient keeps addresses
  * out of the logs (admin alerts).
  */
 async function sendEmail(to, subject, html, text, options = {}) {
     const label = options.redactRecipient ? '[recipient hidden]' : to;
+    if (smtpBroken) {
+        console.error(`❌ Email to ${label} not sent: SMTP is configured incompletely`);
+        return { success: false, error: 'SMTP configuration incomplete' };
+    }
+    if (smtp) {
+        try {
+            const message = {
+                from: process.env.EMAIL_FROM || `Reviews Raffle <${process.env.SMTP_USER}>`,
+                to,
+                subject,
+                html,
+                text
+            };
+            if (process.env.EMAIL_REPLY_TO) message.replyTo = process.env.EMAIL_REPLY_TO;
+            const info = await smtp.sendMail(message);
+            console.log(`📧 Email sent to ${label}: ${subject} (id: ${info.messageId})`);
+            return { success: true, messageId: info.messageId };
+        } catch (error) {
+            // Never log the server's text for redacted sends: it can echo addresses.
+            const reason = options.redactRecipient
+                ? `SMTP error${error.responseCode ? ' ' + error.responseCode : ''}`
+                : error.message;
+            console.error(`❌ Failed to send email to ${label}:`, reason);
+            return { success: false, error: reason };
+        }
+    }
     if (!resend) {
         console.log(`📧 [DEV] Would send email to ${label}: ${subject}`);
         return { success: true, dev: true };
