@@ -1,8 +1,8 @@
 // Identity and legacy-endpoint tests:
 //   - retired endpoints answer 410 and create nothing
-//   - Telegram link is email-verified: the PIN is emailed, never returned
+//   - the retired Telegram linking endpoints are gone
 //   - a public submission cannot overwrite an existing participant
-//   - webhook secret check, cookie key has no hard-coded fallback
+//   - cookie key has no hard-coded fallback
 // Run with: node src/tests/identity.test.js
 
 const assert = require('assert');
@@ -19,7 +19,6 @@ delete process.env.ADMIN_PASSWORD;
 
 const db = require('../services/database');
 const email = require('../services/email');
-const telegramLink = require('../services/telegram-link');
 const apiRoutes = require('../routes/api');
 
 function post(port, route, body) {
@@ -82,46 +81,9 @@ async function main() {
         check('an empty address is not filled in by a later submission', () => assert.ok(!fill.user.lnurl_address));
         check('no extra user row was created', () => assert.strictEqual(fill.user.id, noAddr.user.id));
 
-        // --- Telegram link is email-verified
-        const unknown = await post(port, '/api/telegram/link', { email: addr('nobody', 'example.com') });
-        check('unknown email: same generic answer, no PIN, no email', () => {
-            assert.strictEqual(unknown.status, 200);
-            assert.ok(!('deepLink' in unknown.json) && !('pin' in unknown.json));
-            assert.strictEqual(sent.length, 0);
-        });
-        const known = await post(port, '/api/telegram/link', { email: addr('Victim', 'Example.com') + ' ' });
-        await new Promise(r => setTimeout(r, 20));
-        check('known email: answer reveals neither PIN nor link', () => {
-            assert.strictEqual(known.status, 200);
-            assert.deepStrictEqual(Object.keys(known.json).sort(), ['emailSent', 'message', 'success']);
-            assert.ok(!/notify_|t\.me/.test(known.text));
-        });
-        check('known email: link is emailed to that address only', () => {
-            assert.strictEqual(sent.length, 1);
-            assert.strictEqual(sent[0].to, addr('victim', 'example.com'));
-            assert.match(sent[0].text, /https:\/\/t\.me\/[A-Za-z0-9_]+\?start=notify_[A-Za-z0-9_-]{16}/);
-        });
-        const again2 = await post(port, '/api/telegram/link', { email: addr('victim', 'example.com') });
-        await new Promise(r => setTimeout(r, 20));
-        check('repeat within a minute sends nothing (anti-flood), same answer', () => {
-            assert.strictEqual(again2.status, 200);
-            assert.strictEqual(sent.length, 1);
-        });
-        const missing = await post(port, '/api/telegram/link', {});
-        check('missing email is 400', () => assert.strictEqual(missing.status, 400));
-        const pinInStore = Object.keys(telegramLink.readPending(db));
-        check('PIN is random, 16 url-safe chars, stored with the email', () => {
-            assert.strictEqual(pinInStore.length, 1);
-            assert.match(pinInStore[0], /^[A-Za-z0-9_-]{16}$/);
-            assert.strictEqual(telegramLink.readPending(db)[pinInStore[0]].email, addr('victim', 'example.com'));
-        });
-
-        // --- webhook secret
-        check('webhook: no secret configured accepts', () => assert.strictEqual(telegramLink.verifyWebhookSecret(undefined, ''), true));
-        check('webhook: correct secret accepted', () => assert.strictEqual(telegramLink.verifyWebhookSecret('s3cret', 's3cret'), true));
-        check('webhook: wrong secret rejected', () => assert.strictEqual(telegramLink.verifyWebhookSecret('nope', 's3cret'), false));
-        check('webhook: missing header rejected when configured', () => assert.strictEqual(telegramLink.verifyWebhookSecret(undefined, 's3cret'), false));
-        check('escapeHtml', () => assert.strictEqual(telegramLink.escapeHtml('<b>&'), '&lt;b&gt;&amp;'));
+        // --- Telegram linking is retired (see bot-retirement.test.js for the full check)
+        const gone = await post(port, '/api/telegram/link', { email: addr('victim', 'example.com') });
+        check('/api/telegram/link is gone and sends nothing', () => { assert.strictEqual(gone.status, 404); assert.strictEqual(sent.length, 0); });
 
         // --- session key: no hard-coded fallback
         const authSrc = fs.readFileSync(path.join(__dirname, '..', 'services', 'auth.js'), 'utf8');

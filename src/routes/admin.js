@@ -10,14 +10,12 @@ const bitcoin = require('../services/bitcoin');
 const email = require('../services/email');
 const lightning = require('../services/lightning');
 const anthropic = require('../services/anthropic');
-const telegram = require('../services/telegram');
+const adminAlerts = require('../services/admin-alerts');
 const auth = require('../services/auth');
 const payoutMode = require('../services/payout-mode');
 const raffleService = require('../services/raffle');
 const btcmap = require('../services/btcmap');
-const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
-const { esc } = require('../services/html-escape');
 
 /**
  * Session/password authentication middleware.
@@ -46,34 +44,6 @@ function adminAuth(req, res, next) {
         return res.status(403).json({ error: 'Cross-site request refused' });
     }
     return res.status(401).json({ error: 'Unauthorized' });
-}
-
-/**
- * Token authentication middleware for Telegram one-tap links
- * Uses TELEGRAM_APPROVE_TOKEN env var (separate from admin password).
- * The token is read from the query string (to show the confirmation page),
- * the JSON/form body, or the X-Approve-Token header (to act).
- */
-function tokenAuth(req, res, next) {
-    const token = String(req.query.token || (req.body && req.body.token) || req.headers['x-approve-token'] || '');
-    const approveToken = process.env.TELEGRAM_APPROVE_TOKEN;
-    
-    if (!approveToken) {
-        return res.status(500).send(minimalPage('❌ Error', 'TELEGRAM_APPROVE_TOKEN not configured'));
-    }
-    
-    const given = crypto.createHash('sha256').update(token).digest();
-    const wanted = crypto.createHash('sha256').update(approveToken).digest();
-    if (!crypto.timingSafeEqual(given, wanted)) {
-        return res.status(401).send(minimalPage('❌ Invalid Token', 'The approve token is invalid or expired.'));
-    }
-    
-    next();
-}
-
-/** Generate a minimal but complete HTML page (fixes Safari reload loop) */
-function minimalPage(title, body, linkHtml) {
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:-apple-system,sans-serif;text-align:center;padding:40px 20px}h1{margin-bottom:12px}p{color:#666}a{color:#f7931a}</style></head><body><h1>${title}</h1><p>${body}</p>${linkHtml||''}</body></html>`;
 }
 
 // ── Public admin auth endpoints (no auth required on these paths themselves) ──
@@ -130,14 +100,8 @@ router.get('/logout', (req, res) => {
     return res.redirect(303, '/admin');
 });
 
-// Apply password auth to all OTHER admin routes EXCEPT quick-approve/reject (token auth)
-router.use((req, res, next) => {
-    // Skip adminAuth for quick-approve and quick-reject (they use tokenAuth instead)
-    if (req.path.match(/^\/tickets\/\d+\/quick-(approve|reject)$/)) {
-        return next();
-    }
-    return adminAuth(req, res, next);
-});
+// Every admin route below needs the admin session (or the scripted password header).
+router.use(adminAuth);
 
 /**
  * POST /api/admin/change-password
@@ -597,12 +561,9 @@ router.post('/raffle/run', async (req, res) => {
         
         console.log(`🎰 Manual raffle committed! Block #${blockHeight}, claim link created`);
         
-        // Notify admin via Telegram
-        telegram.notifyRaffleResult(
-            { block_height: blockHeight, total_tickets: tickets.length, prize_amount_sats: prizeSats },
-            winningTicket,
-            db
-        ).catch(err => console.error('Telegram raffle notify error:', err));
+        // Email the admin alert address (best effort; carries no winner data)
+        adminAlerts.notify('drawn', { block: blockHeight, tickets: tickets.length, prizeSats })
+            .catch(err => console.error('Raffle alert error:', err && err.message));
         
         // Send winner email with claim link
         if (winningTicket.email) {
@@ -935,64 +896,6 @@ router.post('/tickets/:id/ai-check', async (req, res) => {
 });
 
 /**
- * Telegram one-tap links.
- *
- * GET shows a confirmation page and changes nothing: link previews, mail and
- * chat scanners and prefetchers fetch GET links on their own. The decision is
- * made by the POST behind the button. The token travels in the form body.
- */
-function quickConfirmPage(req, res, action) {
-    const id = parseInt(req.params.id, 10);
-    const ticket = db.getTicketById(id);
-    if (!ticket) {
-        return res.status(404).send(minimalPage('❌ Not Found', `Ticket #${id} not found.`));
-    }
-    const merchant = esc(ticket.merchant_name || 'Unknown merchant');
-    const verb = action === 'approve' ? 'Approve' : 'Reject';
-    const button = `<form method="POST" action="/api/admin/tickets/${id}/quick-${action}" style="margin-top:20px">`
-        + `<input type="hidden" name="token" value="${esc(req.query.token)}">`
-        + `<button type="submit" style="font-size:18px;padding:12px 28px;border:0;border-radius:8px;color:#fff;background:${action === 'approve' ? '#16a34a' : '#dc2626'}">${action === 'approve' ? '✅' : '❌'} ${verb}</button></form>`;
-    return res.send(minimalPage(`${verb} ticket #${id}?`, merchant, button));
-}
-
-function quickDecide(req, res, approve) {
-    try {
-        const id = parseInt(req.params.id, 10);
-        const ticket = db.getTicketById(id);
-        
-        if (!ticket) {
-            return res.status(404).send(minimalPage('❌ Not Found', `Ticket #${id} not found.`));
-        }
-        const merchant = esc(ticket.merchant_name || 'Unknown merchant');
-        
-        if (approve && ticket.is_valid === 1) {
-            return res.send(minimalPage('✅ Already Approved', `Ticket #${id} — ${merchant} was already approved.`));
-        }
-        if (!approve && ticket.validation_reason && ticket.is_valid === 0 && ticket.validation_reason !== 'null') {
-            return res.send(minimalPage('❌ Already Rejected', `Ticket #${id} — ${merchant}: ${esc(ticket.validation_reason)}`));
-        }
-        
-        const reason = approve ? 'Approved via Telegram' : 'Rejected via Telegram';
-        db.validateTicket(id, approve, reason);
-
-        // Notify other admins of the decision (non-blocking)
-        const updatedTicket = db.getTicketById(id);
-        telegram.notifyTicketDecision(updatedTicket || ticket, approve, approve ? null : reason, db).catch(() => {});
-        
-        const link = `<p style="margin-top:20px"><a href="${esc(process.env.BASE_URL || '')}/admin">Go to Admin Dashboard</a></p>`;
-        res.send(minimalPage(approve ? '✅ Approved!' : '❌ Rejected', `Ticket #${id} — ${merchant}`, link));
-    } catch (error) {
-        console.error('Quick decision error:', error);
-        res.status(500).send(minimalPage('❌ Error', 'Error saving the decision. Please try again.'));
-    }
-}
-
-router.get('/tickets/:id/quick-approve', tokenAuth, (req, res) => quickConfirmPage(req, res, 'approve'));
-router.get('/tickets/:id/quick-reject', tokenAuth, (req, res) => quickConfirmPage(req, res, 'reject'));
-router.post('/tickets/:id/quick-approve', tokenAuth, (req, res) => quickDecide(req, res, true));
-router.post('/tickets/:id/quick-reject', tokenAuth, (req, res) => quickDecide(req, res, false));
-
-/**
  * GET /admin/settings
  * Get all settings
  */
@@ -1065,148 +968,6 @@ router.post('/tickets/:id/feature', (req, res) => {
     } catch (error) {
         console.error('Feature ticket error:', error);
         res.status(500).json({ error: 'Failed to update featured status' });
-    }
-});
-
-/**
- * GET /admin/telegram/invite
- * Generate a one-time invite PIN and redirect straight to Telegram
- * Used as a direct href — one click opens Telegram with invite pre-loaded
- */
-router.get('/telegram/invite', (req, res) => {
-    try {
-        const pin = Math.random().toString(36).substring(2, 10).toUpperCase();
-        const expires = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
-
-        const pendingRaw = db.getSetting('telegram_invite_pins') || '{}';
-        let pending = {};
-        try { pending = JSON.parse(pendingRaw); } catch(e) {}
-
-        // Prune expired pins
-        for (const [k, v] of Object.entries(pending)) {
-            if (v.expires < Date.now()) delete pending[k];
-        }
-
-        pending[pin] = { expires, createdAt: Date.now() };
-        db.setSetting('telegram_invite_pins', JSON.stringify(pending));
-
-        // Redirect straight to Telegram deep link
-        res.redirect(`https://t.me/CoraTelegramBot?start=${pin}`);
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to generate invite link' });
-    }
-});
-
-/**
- * POST /admin/telegram/invite
- * Same as GET but returns JSON (for programmatic use)
- */
-router.post('/telegram/invite', (req, res) => {
-    try {
-        const pin = Math.random().toString(36).substring(2, 10).toUpperCase();
-        const expires = Date.now() + 24 * 60 * 60 * 1000;
-
-        const pendingRaw = db.getSetting('telegram_invite_pins') || '{}';
-        let pending = {};
-        try { pending = JSON.parse(pendingRaw); } catch(e) {}
-        for (const [k, v] of Object.entries(pending)) {
-            if (v.expires < Date.now()) delete pending[k];
-        }
-        pending[pin] = { expires, createdAt: Date.now() };
-        db.setSetting('telegram_invite_pins', JSON.stringify(pending));
-
-        const inviteLink = `https://t.me/CoraTelegramBot?start=${pin}`;
-        res.json({ success: true, inviteLink, pin, expiresAt: new Date(expires).toISOString() });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to generate invite link' });
-    }
-});
-
-/**
- * GET /admin/telegram/chats
- * Get all configured admin Telegram chat IDs
- */
-router.get('/telegram/chats', (req, res) => {
-    try {
-        const primary = process.env.TELEGRAM_CHAT_ID || null;
-        const extraRaw = db.getSetting('extra_telegram_chats') || '';
-        const extra = extraRaw.split(',').map(s => s.trim()).filter(Boolean);
-
-        res.json({
-            success: true,
-            chats: {
-                primary,
-                extra,
-                all: telegram.getAdminChatIds(db)
-            }
-        });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to fetch Telegram chats' });
-    }
-});
-
-/**
- * POST /admin/telegram/chats
- * Add an extra admin Telegram chat ID
- * Body: { chatId: "123456789" }
- */
-router.post('/telegram/chats', (req, res) => {
-    try {
-        const { chatId } = req.body;
-        if (!chatId || !/^\d+$/.test(String(chatId).trim())) {
-            return res.status(400).json({ error: 'Valid numeric chat ID required' });
-        }
-
-        const extraRaw = db.getSetting('extra_telegram_chats') || '';
-        const extra = extraRaw.split(',').map(s => s.trim()).filter(Boolean);
-
-        if (extra.includes(String(chatId).trim())) {
-            return res.status(400).json({ error: 'Chat ID already added' });
-        }
-
-        if (String(chatId).trim() === process.env.TELEGRAM_CHAT_ID) {
-            return res.status(400).json({ error: 'That is already the primary admin chat ID' });
-        }
-
-        extra.push(String(chatId).trim());
-        db.setSetting('extra_telegram_chats', extra.join(','));
-
-        // Send a confirmation message to the new chat
-        telegram.sendMessage(String(chatId).trim(), `✅ You've been added as a Reviews Raffle admin. You'll receive notifications for new reviews, raffle events, and more.`).catch(() => {});
-
-        res.json({
-            success: true,
-            message: `Chat ID ${chatId} added`,
-            extra
-        });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to add chat ID' });
-    }
-});
-
-/**
- * DELETE /admin/telegram/chats/:chatId
- * Remove an extra admin Telegram chat ID
- */
-router.delete('/telegram/chats/:chatId', (req, res) => {
-    try {
-        const { chatId } = req.params;
-
-        if (String(chatId) === process.env.TELEGRAM_CHAT_ID) {
-            return res.status(400).json({ error: 'Cannot remove primary admin chat ID (change TELEGRAM_CHAT_ID env var instead)' });
-        }
-
-        const extraRaw = db.getSetting('extra_telegram_chats') || '';
-        const extra = extraRaw.split(',').map(s => s.trim()).filter(Boolean).filter(id => id !== String(chatId));
-        db.setSetting('extra_telegram_chats', extra.join(','));
-
-        res.json({
-            success: true,
-            message: `Chat ID ${chatId} removed`,
-            extra
-        });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to remove chat ID' });
     }
 });
 

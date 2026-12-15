@@ -182,11 +182,14 @@ Thank you for supporting Bitcoin adoption in Roatan! 🌴⚡
 }
 
 /**
- * Generic send email function using Resend API
+ * Generic send email function using Resend API.
+ * `to` may be one address or an array. options.redactRecipient keeps addresses
+ * out of the logs (admin alerts).
  */
-async function sendEmail(to, subject, html, text) {
+async function sendEmail(to, subject, html, text, options = {}) {
+    const label = options.redactRecipient ? '[recipient hidden]' : to;
     if (!resend) {
-        console.log(`📧 [DEV] Would send email to ${to}: ${subject}`);
+        console.log(`📧 [DEV] Would send email to ${label}: ${subject}`);
         return { success: true, dev: true };
     }
     
@@ -204,15 +207,15 @@ async function sendEmail(to, subject, html, text) {
         });
         
         if (error) {
-            console.error(`❌ Failed to send email to ${to}:`, error.message);
-            return { success: false, error: error.message };
+            console.error(`❌ Failed to send email to ${label}:`, options.redactRecipient ? 'delivery refused' : error.message);
+            return { success: false, error: options.redactRecipient ? 'delivery refused' : error.message };
         }
         
-        console.log(`📧 Email sent to ${to}: ${subject} (id: ${data.id})`);
+        console.log(`📧 Email sent to ${label}: ${subject} (id: ${data.id})`);
         return { success: true, messageId: data.id };
     } catch (error) {
-        console.error(`❌ Failed to send email to ${to}:`, error.message);
-        return { success: false, error: error.message };
+        console.error(`❌ Failed to send email to ${label}:`, options.redactRecipient ? 'delivery failed' : error.message);
+        return { success: false, error: options.redactRecipient ? 'delivery failed' : error.message };
     }
 }
 

@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const db = require('./database');
 const bitcoin = require('./bitcoin');
 const email = require('./email');
-const telegram = require('./telegram');
+const adminAlerts = require('./admin-alerts');
 
 const RAFFLE_PERIOD_BLOCKS = 2016;
 
@@ -156,21 +156,10 @@ async function sendWinnerNotifications(winningTicket, prizeSats, claimToken, blo
         );
     }
 
-    // Admin Telegram result is best-effort. It includes enough detail for manual follow-up.
-    telegram.notifyRaffleResult(
-        { block_height: blockHeight, total_tickets: totalTickets, prize_amount_sats: prizeSats },
-        winningTicket,
-        db
-    ).catch(err => console.error('Telegram raffle notify error:', err));
-
-    // Winner Telegram notification is also best-effort if the winner linked Telegram.
-    if (winningTicket.email) {
-        const winnerUser = db.findUserByEmail(winningTicket.email);
-        if (winnerUser && winnerUser.telegram_chat_id) {
-            telegram.notifyWinner(winnerUser.telegram_chat_id, prizeSats, claimToken, blockHeight)
-                .catch(err => console.error('Winner Telegram notification error:', err));
-        }
-    }
+    // Admin email alert is best-effort (undelivered ones are retried by the watcher).
+    // It carries the block, ticket count and prize only: no winner data.
+    adminAlerts.notify('drawn', { block: blockHeight, tickets: totalTickets, prizeSats })
+        .catch(err => console.error('Raffle alert error:', err && err.message));
 
     return emailStatus;
 }

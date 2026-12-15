@@ -147,7 +147,6 @@
 
 <script>
     const ticketId = <%= ticket.id %>;
-    const approveToken = '<%= typeof approveToken !== "undefined" ? approveToken : "" %>';
     // Admin-authed requests rely on the session cookie (HttpOnly). The cookie is
     // sent automatically by same-origin fetch, so we no longer embed the password.
     const isAdminAuth = <%= typeof isAdminAuth !== 'undefined' && isAdminAuth ? 'true' : 'false' %>;
@@ -170,22 +169,7 @@
         }
 
         try {
-            // Try quick token endpoint first (POST with token; a GET only shows a confirmation page)
-            if (approveToken) {
-                const url = `${baseUrl}/api/admin/tickets/${ticketId}/quick-${action}`;
-                const resp = await fetch(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: approveToken })
-                });
-                if (resp.ok) {
-                    showResult(action === 'approve', action === 'approve' ? '✅ Approved!' : '❌ Rejected');
-                    document.getElementById('actionArea').style.display = 'none';
-                    return;
-                }
-            }
-
-            // Fall back to admin-session cookie flow
+            // Admin session cookie flow
             if (isAdminAuth) {
                 const resp = await fetch(`${baseUrl}/api/admin/tickets/${ticketId}/validate`, {
                     method: 'POST',

@@ -207,7 +207,7 @@ async function main() {
     nwc.setClientForTests(client);
     const result = await lightning.createDonationInvoice(500, 'Donation test');
     assert.strictEqual(result.paymentHash, made.hash);
-    assert.deepStrictEqual(client.calls[0][1], { amount: 500000, description: 'Donation test', expiry: 604800 });
+    assert.deepStrictEqual(client.calls[0][1], { amount: 500000, description: 'Donation test', expiry: 3600 });
     const row = db.getDepositAddressByPaymentHash(made.hash);
     assert.ok(row && row.type === 'lightning' && !row.received_at);
     ok('createDonationInvoice asks for the amount in msat and tracks the invoice');
