@@ -1087,6 +1087,10 @@ function setSetting(key, value) {
     run(`INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))`, [key, value]);
 }
 
+function deleteSetting(key) {
+    run(`DELETE FROM settings WHERE key = ?`, [key]);
+}
+
 function getAllSettings() {
     const rows = query(`SELECT key, value FROM settings`);
     const settings = {};
@@ -1167,5 +1171,6 @@ module.exports = {
     // Settings functions
     getSetting,
     setSetting,
+    deleteSetting,
     getAllSettings
 };

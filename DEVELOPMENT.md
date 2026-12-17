@@ -75,6 +75,7 @@ npm run build
 | `PORT` | HTTP port, normally supplied by Railway | No |
 | `DATABASE_PATH` | SQLite file location, for example `/data/reviews.db` | Yes in production |
 | `ADMIN_PASSWORD` | Admin dashboard password | Yes |
+| `ADMIN_PASSWORD_RESET` | Set to `1` for one deploy to recover a lost admin password: the stored password is cleared at startup and `ADMIN_PASSWORD` (12+ characters) works again. Remove it right after, or each restart discards a password changed in the panel | No |
 | `BASE_URL` | Public base URL, used in claim links | Yes in production |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Enables the AI review-assistance tool | No |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP transport for all email (registration, winner, admin alerts). Used when `SMTP_HOST` is set; port `465` (default) is implicit TLS, `587` STARTTLS. Railway allows outbound SMTP on the Pro plan only. Incomplete settings stop sending instead of faking success | No, but recommended |

@@ -199,6 +199,7 @@ async function startServer() {
     console.log('🚀 Starting Reviews Raffle...');
     
     await db.initializeDatabase();
+    require('./services/auth').applyPasswordReset(db);
     email.initializeEmail();
     anthropic.initializeAnthropic();
     
