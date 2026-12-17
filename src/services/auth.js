@@ -111,6 +111,26 @@ function setPassword(plain, db) {
     db.setSetting('admin_password_hash', hash);
 }
 
+/**
+ * One-time recovery switch for a lost admin password.
+ * With ADMIN_PASSWORD_RESET=1 and a strong ADMIN_PASSWORD (12+ characters), the
+ * stored hash is deleted at startup so the ADMIN_PASSWORD env var is the login
+ * again, and every existing session ends. Remove ADMIN_PASSWORD_RESET afterwards:
+ * while it is set, each restart discards a password changed in the admin panel.
+ * Returns true when the reset ran.
+ */
+function applyPasswordReset(db, env = process.env) {
+    if (env.ADMIN_PASSWORD_RESET !== '1') return false;
+    if (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 12) {
+        console.warn('⚠️  ADMIN_PASSWORD_RESET ignored: ADMIN_PASSWORD must be at least 12 characters.');
+        return false;
+    }
+    db.deleteSetting('admin_password_hash');
+    revokeAllSessions(db);
+    console.warn('🔑 ADMIN_PASSWORD_RESET: stored admin password cleared, ADMIN_PASSWORD env is active. Remove ADMIN_PASSWORD_RESET now.');
+    return true;
+}
+
 // ── Signed cookie session ────────────────────────────────────────────────
 
 /** Sign a payload string → `payload.hmacHex` */
@@ -284,6 +304,7 @@ module.exports = {
     verifyHash,
     verifyPassword,
     setPassword,
+    applyPasswordReset,
     createSessionToken,
     parseCookies,
     setSessionCookie,
